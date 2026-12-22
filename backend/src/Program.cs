@@ -1,6 +1,7 @@
 using DotNetEnv;
 using Microsoft.EntityFrameworkCore;
 using ProntoPago.Backend.Data;
+using ProntoPago.Backend.Endpoints;
 
 // Permite detectar archivos .env en directorio raiz o en el directorio actual
 Env.TraversePath().Load();
@@ -17,4 +18,5 @@ builder.Services.AddOpenApi();
 
 var app = builder.Build();
 app.MapOpenApi();
+app.MapProntoPagoApi();
 app.Run();
