@@ -14,15 +14,15 @@ cd /b2b-pronto-pago
 cp .env.example .env
 [TODO: comando que levanta la base de datos]
 [TODO: comando que aplica las migraciones y carga los datos semilla]
-[TODO: comando que levanta el backend]
+dotnet run --project backend/src/Backend.csproj
 [TODO: comando que levanta el frontend]
 ```
 
 | Servicio | URL |
 | --- | --- |
 | Frontend | [http://localhost:____] |
-| API | [http://localhost:____] |
-| Documentacion de la API | [http://localhost:____/____] |
+| API | http://localhost:5000 |
+| Documentacion de la API | http://localhost:5000/openapi/v1.json |
 
 ## Requisitos
 

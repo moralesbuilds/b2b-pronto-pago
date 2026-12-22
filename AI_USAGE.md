@@ -21,6 +21,8 @@ no encontró ninguna, explique cómo comprobó que no las había.]
 - **Que no pegue en la herramienta**:
 - **Controles:**
     - Definir reglas para bloquear la lectura de parte de los agentes de los siguientes archivos: **.env**
+    - Definir reglas para bloquear comandos para instalar dependencias: **dotnet add package**
+    - Definir reglas para bloquear la edicion de los siguientes tipos de archivos: **.csproj**
 
 ## Reflexión
 - [ventajas y límites que encontró, con ejemplos concretos de este trabajo.]
