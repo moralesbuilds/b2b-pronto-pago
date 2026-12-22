@@ -1,4 +1,5 @@
 {
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "permissions": {
     "deny": [
       "Read(/**/.env)",
@@ -7,5 +8,28 @@
       "Edit(**/*.csproj)",
       "Write(**/*.csproj)"
     ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "autoAllowBashIfSandboxed": true,
+    "allowUnsandboxedCommands": false,
+    "excludedCommands": ["docker"],
+    "network": {
+      "strictAllowlist": true,
+      "allowedDomains": ["registry.npmjs.org", "github.com", "*.nuget.org"],
+      "allowLocalBinding": true
+    },
+    "credentials": {
+      "files": [
+        { "path": "~/.npmrc", "mode": "deny" },
+        { "path": "~/.nuget/NuGet/NuGet.Config", "mode": "deny" },
+        { "path": "~/.config/NuGet/NuGet.Config", "mode": "deny" }
+      ],
+      "envVars": [
+        { "name": "GITHUB_TOKEN", "mode": "deny" },
+        { "name": "NUGET_API_KEY", "mode": "deny" },
+        { "name": "VSS_NUGET_EXTERNAL_FEED_ENDPOINTS", "mode": "deny" }
+      ]
+    }
   }
 }

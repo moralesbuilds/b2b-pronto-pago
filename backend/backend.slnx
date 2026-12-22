@@ -3,4 +3,5 @@
     <File Path="compose.yaml" />
   </Folder>
   <Project Path="src/Backend.csproj" />
+  <Project Path="tests/Backend.Tests.csproj" />
 </Solution>

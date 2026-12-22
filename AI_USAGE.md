@@ -23,6 +23,7 @@ no encontró ninguna, explique cómo comprobó que no las había.]
     - Definir reglas para bloquear la lectura de parte de los agentes de los siguientes archivos: **.env**
     - Definir reglas para bloquear comandos para instalar dependencias: **dotnet add package**
     - Definir reglas para bloquear la edicion de los siguientes tipos de archivos: **.csproj**
+    - Definir el **sandbox de Claude Code** para proteger el sistema de archivos del SO y aislar los comandos Bash de la red para proteger el proyecto y la maquina de daños accidentales o inyecciones de prompts.
 
 ## Reflexión
 - [ventajas y límites que encontró, con ejemplos concretos de este trabajo.]
