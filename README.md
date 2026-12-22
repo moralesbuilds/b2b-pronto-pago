@@ -1,0 +1,123 @@
+# Pronto pago de facturas
+
+Una plataforma Busines to Business (B2B) que permite a un **proveedor** cobrar sus facturas aprobadas **antes** de la fecha de vencimiento. Un **operador** del banco le adelante el dinero aplicando un descuento. Y al vencimiento, el **pagador** que dispone de un **cupo** con el banco pague la factura completa al banco.
+
+Cada factura adelantada consume cupo, y el cupo **nunca** puede quedar en negativo.
+
+**Documentos:** [Arquitectura](ARCHITECTURE.md) · [Uso de IA](AI_USAGE.md) · [Resumen de negocio](BUSINESS_SUMMARY.md) · [Solicitud de pruebas](docs/reqiests)
+
+## Inicio rápido
+
+```bash
+git clone https://github.com/moralesbuilds/b2b-pronto-pago.git
+cd /b2b-pronto-pago
+cp .env.example .env
+[TODO: comando que levanta la base de datos]
+[TODO: comando que aplica las migraciones y carga los datos semilla]
+[TODO: comando que levanta el backend]
+[TODO: comando que levanta el frontend]
+```
+
+| Servicio | URL |
+| --- | --- |
+| Frontend | [http://localhost:____] |
+| API | [http://localhost:____] |
+| Documentacion de la API | [http://localhost:____/____] |
+
+## Requisitos
+
+| Herramienta | Versión probada |
+|---|---|
+| .NET SDK | 10.0.405 |
+| Node.js | 26.8.1 |
+| PostgreSQL | [] |
+
+Probado en CachyOS (linux) y Windows 11.
+
+## Configuración
+
+| Variable | Para qué sirve | Ejemplo |
+|---|---|---|
+
+## Usuarios de prueba
+| Usuario | Rol | Proveedor |
+|---|---|---|
+| proveedor1@demo.test | `SUPPLIER` | S-001 |
+| proveedor2@demo.test | `SUPPLIER` | S-002 |
+| operador@demo.test | `OPERATOR` | `N/A` |
+
+**Cómo ingresar:** [TODO: poner el mecanismo elegido]
+
+## Ejemplo de uso
+
+1. [TODO: Paso y solicitud]
+2. [TODO: Paso y solicitud]
+3. [TODO: Resultado esperado]
+
+## Reproducir los escenarios
+ 
+**Reiniciar los datos entre escenarios:** `[comando]`
+ 
+| Escenario | Preparación | Archivo |
+|---|---|---|
+| ES-01 | Lote válido con tesoreria `OK` | [docs/requests/es-01-lote-valido-tesoreria-ok.http]() |
+| ES-02 | [] | [docs/requests/es-02-lote-con-facturas-no-elegibles.http]() |
+| ES-03 | [] | [docs/requests/es-03-confirmacion-repetida-misma-clave.http]() |
+| ES-04 | [] | [docs/requests/es-04-misma-clave-contenido-distinto.http]() |
+| ES-05 | [] | [docs/requests/es-05-confirmaciones-simultaneas-superan-cupo.http]() |
+| ES-06 | [] | [docs/requests/es-06-tesoreria-error-temporal.http]() |
+| ES-07 | [] | [docs/requests/es-07-tesoreria-timeout-despues-de-pagar.http]() |
+| ES-08 | [] | [docs/requests/es-08-tesoreria-rechazo-definitivo.http]() |
+| ES-09 | [] | [docs/requests/es-09-mensaje-de-desembolso-duplicado.http]() |
+| ES-10 | [] | [docs/requests/es-10-transiciones-y-rol-no-permitidos.http]() |
+| ES-11 | [] | [docs/requests/es-11-acceso-ajeno-y-tokens-invalidos.http]() |
+| ES-12 | [Cómo adelantar el reloj] | [docs/requests/es-12-cotizacion-vencida.http]() |
+
+# Pruebas
+
+```bash
+[TODO: pruebas unitarias]
+[TODO: pruebas de integración]
+[TODO: pruebas del frontend]
+```
+
+## Estructura del repositorio
+ 
+```text
+backend/        [ ]
+frontend/       [ ]
+docs/requests/  [ ]
+```
+
+## Decisiones principales
+ 
+<!-- Una línea por decisión de la sección 7. El detalle va en ARCHITECTURE.md. -->
+ 
+| Tema | Decisión | Motivo |
+|---|---|---|
+| 1. Persistencia y atomicidad | [ ] | [ ] |
+| 2. Idempotencia y vigencia de claves | [ ] | [ ] |
+| 3. Concurrencia del cupo | [ ] | [ ] |
+| 4. Pago único y resultado desconocido | [ ] | [ ] |
+| 5. Reinicio durante un desembolso | [ ] | [ ] |
+| 6. Cambio de tasa tras cotizar | [ ] | [ ] |
+| 7. Cambio de día hábil | [ ] | [ ] |
+| 8. Servicios de AWS | [ ] | [ ] |
+
+## Supuestos
+
+Lo que el enunciado no define y yo decidi:
+ 
+| Regla | Ambigüedad | Lo que asumí |
+|---|---|---|
+| [RN-15] | [ ] | [ ] |
+
+## Limitaciones
+ 
+- El worker de desembolsos y el API estan agrupados en un solo backend; no requiere otro comando de inicio ni un servicio de mensajeria pero si el backend falla, ambos componentes estaran fuera de servicio.
+
+## Problemas frecuentes
+
+| Síntoma | Solución |
+|---|---|
+| [Puerto ocupado] | [ ] |
