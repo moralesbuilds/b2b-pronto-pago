@@ -23,7 +23,7 @@ public class HealthEndpointTests(ProntoPagoWebApplicationFactory factory) : Base
     public async Task HealthCheck_WithoutDatabase_ReturnsUnhealthy()
     {
         // Se apunta el DbContext a un puerto cerrado para simular que la base de datos no esta disponible
-        using var unhealthyFactory = factory.WithWebHostBuilder(builder =>
+        await using var unhealthyFactory = factory.WithWebHostBuilder(builder =>
             builder.ConfigureTestServices(services =>
             {
                 services.RemoveAll<DbContextOptions<AppDbContext>>();
