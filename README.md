@@ -147,6 +147,7 @@ Lo que el enunciado no define y yo decidi:
 | Regla | Ambigüedad | Lo que asumí |
 |---|---|---|
 | [RN-15] | [ ] | [ ] |
+| RN-19 (`/health`) | No se define qué es "saludable" ni cómo se aplica la exención de autenticación mientras la autenticación no existe. | Saludable = el backend logra conectarse a la base de datos (200 `OK`); si no puede o tarda más de 3 s, responde 503 `Unhealthy`. La ruta es pública (exenta de autenticación); como la autenticación aún no está implementada, hoy todas las rutas son públicas y al implementarla `/health` debe quedar anónima. |
 
 ## Limitaciones
  
