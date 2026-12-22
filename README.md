@@ -30,14 +30,21 @@ dotnet run --project backend/src/Backend.csproj
 |---|---|
 | .NET SDK | 10.0.405 |
 | Node.js | 26.8.1 |
-| PostgreSQL | [] |
+| PostgreSQL | 18.7 |
+| Docker | 29.9.3 |
 
 Probado en CachyOS (linux) y Windows 11.
 
 ## Configuración
 
+Las variables se definen en `.env` (copia de `.env.example`, en la raíz del repositorio). `backend/compose.yaml` lo carga con `env_file`.
+
 | Variable | Para qué sirve | Ejemplo |
 |---|---|---|
+| `POSTGRES_DB` | Nombre de la base de datos que crea el contenedor `db` | `prontopago` |
+| `POSTGRES_USER` | Usuario de PostgreSQL | `postgres` |
+| `POSTGRES_PASSWORD` | Contraseña de PostgreSQL | `postgres` |
+| `ConnectionStrings__Default` | Cadena de conexión del backend a PostgreSQL. Dentro de Docker el host es `db`; si ejecutas el backend fuera de Docker usa `localhost` | `Host=db;Port=5432;Database=prontopago;Username=postgres;Password=postgres` |
 
 ## Usuarios de prueba
 | Usuario | Rol | Proveedor |

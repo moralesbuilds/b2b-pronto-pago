@@ -2,3 +2,4 @@
 bin/
 obj/
 backend.sln.*
+.env
