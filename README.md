@@ -12,17 +12,46 @@ Cada factura adelantada consume cupo, y el cupo **nunca** puede quedar en negati
 git clone https://github.com/moralesbuilds/b2b-pronto-pago.git
 cd /b2b-pronto-pago
 cp .env.example .env
-[TODO: comando que levanta la base de datos]
+docker compose -f backend/compose.yaml up -d db
 [TODO: comando que aplica las migraciones y carga los datos semilla]
 dotnet run --project backend/src/Backend.csproj
 [TODO: comando que levanta el frontend]
 ```
 
-| Servicio | URL |
-| --- | --- |
-| Frontend | [http://localhost:____] |
-| API | http://localhost:5000 |
-| Documentacion de la API | http://localhost:5000/openapi/v1.json |
+### Levantar el backend y la base de datos
+
+Todos los comandos se ejecutan desde la raíz del repositorio y requieren el archivo `.env` (`cp .env.example .env`).
+
+#### Con Docker (backend y base de datos)
+
+```bash
+docker compose -f backend/compose.yaml up -d --build   # construye y levanta backend + db
+docker compose -f backend/compose.yaml logs -f backend # ver logs del backend
+docker compose -f backend/compose.yaml down            # detener (conserva los datos)
+docker compose -f backend/compose.yaml down -v         # detener y borrar el volume db_data
+```
+
+El backend queda en http://localhost:5000 y PostgreSQL en `localhost:5432`. Los datos se guardan en el volume `db_data`.
+
+#### Con Docker solo la base de datos y el backend local
+
+```bash
+docker compose -f backend/compose.yaml up -d db
+dotnet run --project backend/src/Backend.csproj
+```
+
+En `.env`, `ConnectionStrings__Default` debe usar el host `localhost` en lugar de `db`.
+
+#### Sin Docker (PostgreSQL instalado localmente)
+
+Requiere PostgreSQL 18 en ejecución en `localhost:5432`.
+
+```bash
+psql -U postgres -h localhost -c "CREATE DATABASE prontopago;"
+dotnet run --project backend/src/Backend.csproj
+```
+
+En `.env`, ajusta `ConnectionStrings__Default` (host `localhost`, usuario y contraseña de tu instalación).
 
 ## Requisitos
 
