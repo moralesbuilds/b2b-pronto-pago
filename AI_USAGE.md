@@ -167,7 +167,65 @@ Decisiones mias:
 **Decisión:** Se aceptaron los cambios y las sugerencias realizadas. \
 **Verificación:** Lectura del codigo y ejecucion de las pruebas antes y despues.
 
-### 5. [Titulo corto] · [Fecha y hora en orden cronologico]
+### 6. Listar Facturacion de proveedores · 2026-12-23 09:02 AM
+**Herramienta:** Claude Code Opus 5.6 \
+**Prompt:**
+```text
+Completar el endpoint Invoices el cual solo puede acceder a las facturas que el usuario proveedor tiene asociado
+Reglas de negocio:
+- RN-02: Fecha valor: hoy si es día hábil. Si no, el siguiente día hábil (lunes a viernes, sin festivos). Festivos: 2026-03-09 y 2026-05-01.
+- RN-03: Plazo = días calendario entre la fecha valor y el vencimiento.
+- RN-08: Una factura es elegible si está AVAILABLE, es del proveedor, su plazo está entre 10 y 120 días, vale 100,00 o más y no está en una negociación activa.
+- RN-19: Toda ruta exige un JWT válido. Un proveedor solo ve lo suyo. El backend decide la autorización. (con excepcion de /health y /signin)
+
+Requerimientos:
+- RF-01: Listar facturas del proveedor con su elegibilidad y el motivo si no es elegible.
+- La hora debe poder fijarse por configuración. Los ejemplos suponen lunes 2026-03-02 10:00 (UTC-5). El escenario ES-12 y el cálculo de fechas deben poder reproducirse con ese reloj.
+
+Decisiones mias:
+- Supuesto: Los requerimientos no definen que es una negociacion activa, asi que asumire que las negociaciones con los estados "QUOTED", "CONFIRMED", "DISBURSING" y "DISBURSEMENT_FAILED" representan una negociacion activa, agrega una propiedad Negotiaion.IsActive
+
+- Request: [GET] /invoices acepta el encabezado "Authorization: Bearer {token generado por /signin}", no parametros extras requeridos
+
+- Response: [GET] /invoices con usuario autenticado con rol `SUPPLIER` debe retornar 200 OK e incluir el siguiente cuerpo, solo puede retornar las facturas asociadas al proveedor especifico
+{
+    "valueDate": "2026-03-02",
+    "items": [
+        {
+            "id": <Invoices.Id>,
+            "invoice": <Invoices.Invoice>,
+            "amount": <Invoices.Amount>,
+            "dueDate": <Invoices.DueDate>,
+            "status": <Invoices.Status>,
+            "termDays": <Aplicar requerimiento RN-03>,
+            "eligible": <Si no tiene razones por la cual no es elegible, true o false>,
+            "ineligibilityReasons": [
+                {
+                    "code": <Uno de los siguientes valores "NOT_AVAILABLE", "TERM_TOO_SHORT", "TERM_TOO_LONG", "AMOUNT_TOO_LOW", "IN_ACTIVE_NEGOTIATION">,
+                    "message": <Proporcionar una descripcion humana>
+                },
+                ...
+            ]
+        },
+        ...
+    ]
+}
+- Response: [GET] /invoices con usuario autenticado con rol `OPERATOR` debe retornar 403 Forbidden y con el siguiente cuerpo
+{
+    "code": "UnauthorizedUser",
+    "message": "No puede acceder a esta funcionalidad como Operador"
+}
+- Generar cuatro pruebas de integracion, una que evalue que devuelva la con un proveedor y devuelva la ruta feliz, el segundo pruebe con otro proveedor y verifique que no puede acceder a facturas de otros proveedores, el tercero que verifique que un operador no puede acceder a este endpoint y el cuarto que devuelva facturas que no son elegibles.
+- Que los dias festivos y la hora inicial del negocio se carguen a traves de variables de entorno, incluir documentation en @.env.example y @ README.md
+- La hora inicial del negocio afecta directamente RN-02
+- Implementar el reloj de negocio como abstraccion para poder hacer las pruebas unitarias mas faciles.
+```
+**Objetivo y contexto:** Se quiere implementar el nuevo endpoint /invoices que satisfaga el requerimiento RF-01 para que un proveedor pueda ver sus facturas, se proporciono el contrato esperado con el nuevo API tanto el request y el response  \
+**Resultado:** El agente devolvio el el nuevo endpoint con las pruebas de integracion asociadas, tambien formalizo varias reglas de negocio entre las entidades y varios servicios para asegurar que dichas logicas no esten duplicadas, se actualizo el @README.md y el @ARCHITECTURE.md y las nuevas variables de entorno. \
+**Decisión:** Se acepto gran parte del codigo, haciendo ajustes menores y modificando el lifetime de los servicios de Singleton a Scoped. \
+**Verificación:** Ejecucion del conjunto de pruebas, Ejecucion manual del flujo de facturacion para los proveedores de datos de prueba, Revision y lectura del codigo.
+
+### 6. [Titulo corto] · [Fecha y hora en orden cronologico]
 **Herramienta:** Claude Code Opus 5.6 \
 **Prompt:**
 ```text

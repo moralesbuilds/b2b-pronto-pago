@@ -78,6 +78,9 @@ Las variables se definen en `.env` (copia de `.env.example`, en la raíz del rep
 | `Jwt__Secret` | Clave con la que el backend firma (HS256) y valida los tokens JWT. Mínimo 32 bytes; el backend no inicia si es más corta. Genérala con `openssl rand -base64 48` y no la publiques | `kR8v...` (salida de `openssl rand -base64 48`) |
 | `Jwt__Issuer` | Emisor del token (claim `iss`). Los tokens con otro emisor se rechazan | `http://localhost:5000` |
 | `Jwt__Audience` | Destinatario del token (claim `aud`). Los tokens con otra audiencia se rechazan | `prontopago-frontend` |
+| `Business__StartTime` | Opcional. Hora inicial del reloj del negocio (ISO 8601 con desfase). El reloj arranca en esa hora al iniciar el backend y avanza al ritmo del reloj real; reiniciar el backend lo devuelve a esa hora. Determina "hoy" y por tanto la fecha valor (RN-02). Vacía = hora real | `2026-03-02T10:00:00-05:00` |
+| `Business__UtcOffset` | Opcional (por defecto `-05:00`). Zona horaria del negocio como desfase respecto a UTC; define qué día calendario es "hoy" | `-05:00` |
+| `Business__Holidays` | Festivos en formato `yyyy-MM-dd` separados por coma. No son días hábiles para RN-02. El backend no inicia si alguna fecha es inválida | `2026-03-09,2026-05-01` |
 
 ## Usuarios de prueba
 | Usuario | Rol | Proveedor |
@@ -106,6 +109,51 @@ Content-Type: application/json
 El token lleva los claims `sub` (usuario), `name`, `role` (`SUPPLIER` u `OPERATOR`) y, para proveedores, `supplier_id`. Se envía en las demás solicitudes como `Authorization: Bearer <token>`. Ejemplos en [docs/requests/es-01-auth.http](docs/requests/es-00-auth.http).
 
 Los usuarios se cargan con la migración `SeedUsers` (`backend/src/Data/Migrations/*_SeedUsers.cs`), que hay que completar con los usuarios de la tabla anterior.
+
+## Facturas del proveedor (RF-01)
+
+`GET /invoices` lista las facturas del proveedor autenticado con su elegibilidad (RN-08). El proveedor se toma del claim `supplier_id` del token: no hay parámetros y nunca se devuelven facturas de otro proveedor.
+
+```http
+GET /invoices
+Authorization: Bearer <token de proveedor>
+```
+
+Con `Business__StartTime=2026-03-02T10:00:00-05:00` la fecha valor es `2026-03-02` (RN-02) y el plazo es la diferencia en días calendario hasta el vencimiento (RN-03):
+
+```json
+{
+  "valueDate": "2026-03-02",
+  "items": [
+    {
+      "id": 5,
+      "invoice": "INV-005",
+      "amount": 8000.00,
+      "dueDate": "2026-03-06",
+      "status": "AVAILABLE",
+      "termDays": 4,
+      "eligible": false,
+      "ineligibilityReasons": [
+        { "code": "TERM_TOO_SHORT", "message": "El plazo es de 4 dias; el minimo es 10." }
+      ]
+    }
+  ]
+}
+```
+
+| Código | Motivo |
+|---|---|
+| `NOT_AVAILABLE` | La factura no está `AVAILABLE` (`NEGOTIATED` o `BLOCKED`) |
+| `TERM_TOO_SHORT` | Plazo menor a 10 días (incluye facturas vencidas) |
+| `TERM_TOO_LONG` | Plazo mayor a 120 días |
+| `AMOUNT_TOO_LOW` | Monto menor a 100,00 |
+| `IN_ACTIVE_NEGOTIATION` | La factura está en una negociación activa |
+
+Una factura puede tener varios motivos a la vez; `eligible` es `true` solo si la lista está vacía. Sin token o con un token inválido responde `401`; con un token de operador responde `403`:
+
+```json
+{ "code": "UnauthorizedUser", "message": "No puede acceder a esta funcionalidad como Operador" }
+```
 
 ## Ejemplo de uso
 
@@ -172,7 +220,10 @@ Lo que el enunciado no define y yo decidi:
 |---|---|---|
 | [RN-15] | [ ] | [ ] |
 | RF-F1 (ingreso) | El enunciado pide un "mecanismo simple, a su elección" y no define cómo se autentican los usuarios. | `POST /signin` recibe solo el `username`; si existe en la tabla `Users` se emite un JWT firmado con su rol. No hay contraseña para mantener el flujo del demo sencillo. |
-| RN-19 (`/health`) | No se define qué es "saludable" ni cómo se aplica la exención de autenticación mientras la autenticación no existe. | Saludable = el backend logra conectarse a la base de datos (200 `OK`); si no puede o tarda más de 3 s, responde 503 `Unhealthy`. La ruta es pública (exenta de autenticación); como la autenticación aún no está implementada, hoy todas las rutas son públicas y al implementarla `/health` debe quedar anónima. |
+| RN-19 (`/health`) | No se define qué es "saludable". | Saludable = el backend logra conectarse a la base de datos (200 `OK`); si no puede o tarda más de 3 s, responde 503 `Unhealthy`. `/health` y `/signin` son públicas; las demás rutas exigen un JWT válido. |
+| RN-08 (negociación activa) | No se define qué es una negociación activa. | Activa = `QUOTED`, `CONFIRMED`, `DISBURSING` o `DISBURSEMENT_FAILED` (`Negotiation.IsActive`). Los estados finales (`DISBURSED`, `CANCELLED`, `CLOSED`, `EXPIRED`) no retienen la factura. |
+| RN-08 (motivos) | No se define si se informa un solo motivo o todos. | `GET /invoices` devuelve todos los motivos que apliquen, en el orden de la tabla de códigos. |
+| Reloj del negocio | "La hora debe poder fijarse por configuración" no dice si el reloj queda detenido. | `Business__StartTime` fija la hora inicial y el reloj avanza desde ahí en tiempo real, para que las cotizaciones puedan vencer (ES-12). Los tokens JWT usan la hora real, no la del negocio. |
 
 ## Limitaciones
  

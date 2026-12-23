@@ -118,6 +118,23 @@ public class NegotiationsTests
         return negotiation;
     }
 
+    /// <summary>
+    /// RN-08 (supuesto): solo QUOTED, CONFIRMED, DISBURSING y DISBURSEMENT_FAILED son negociaciones activas.
+    /// </summary>
+    [Theory]
+    [InlineData(NegotiationStatus.QUOTED, true)]
+    [InlineData(NegotiationStatus.CONFIRMED, true)]
+    [InlineData(NegotiationStatus.DISBURSING, true)]
+    [InlineData(NegotiationStatus.DISBURSEMENT_FAILED, true)]
+    [InlineData(NegotiationStatus.DISBURSED, false)]
+    [InlineData(NegotiationStatus.CANCELLED, false)]
+    [InlineData(NegotiationStatus.CLOSED, false)]
+    [InlineData(NegotiationStatus.EXPIRED, false)]
+    public void IsActive_OnlyForNonFinalStatuses(NegotiationStatus status, bool expected)
+    {
+        Assert.Equal(expected, CreateNegotiationIn(status).IsActive);
+    }
+
     [Fact]
     public void NewNegotiation_StartsQuotedWithoutEvents()
     {

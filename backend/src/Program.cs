@@ -1,9 +1,11 @@
 using DotNetEnv;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using ProntoPago.Backend.Auth;
+using ProntoPago.Backend.Services;
 using ProntoPago.Backend.Data;
 using ProntoPago.Backend.Endpoints;
 
@@ -26,7 +28,15 @@ builder.Services.AddOptions<JwtOptions>()
     .ValidateOnStart();
 
 builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.AddSingleton<TokenService>();
+builder.Services.AddScoped<TokenService>();
+
+// Reloj y calendario del negocio (Business__StartTime, Business__UtcOffset, Business__Holidays). Se valida al iniciar.
+builder.Services.AddOptions<BusinessOptions>()
+    .BindConfiguration(BusinessOptions.SectionName)
+    .Validate(o => o.TryParseHolidays(out _), "Business:Holidays debe ser una lista de fechas yyyy-MM-dd separadas por coma")
+    .ValidateOnStart();
+builder.Services.AddScoped<IBusinessClock, BusinessClock>();
+builder.Services.AddScoped(sp => new BusinessCalendar(sp.GetRequiredService<IOptions<BusinessOptions>>().Value.ParseHolidays()));
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
 builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
@@ -45,7 +55,9 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
             ClockSkew = TimeSpan.FromSeconds(30),
         };
     });
-builder.Services.AddAuthorization();
+// RN-19: toda ruta exige un JWT valido salvo las marcadas con AllowAnonymous (/health, /signin).
+builder.Services.AddAuthorizationBuilder()
+    .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
 
 builder.Services.AddOpenApi();
 
@@ -62,6 +74,6 @@ if (app.Configuration.GetValue("Database:MigrateOnStartup", defaultValue: true))
 
 app.UseAuthentication();
 app.UseAuthorization();
-app.MapOpenApi();
+app.MapOpenApi().AllowAnonymous();
 app.MapProntoPagoApi();
 app.Run();

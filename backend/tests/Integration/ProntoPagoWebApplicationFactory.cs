@@ -36,6 +36,10 @@ public class ProntoPagoWebApplicationFactory : WebApplicationFactory<Program>, I
             // Las migraciones se aplican en InitializeAsync; si el host migrara al iniciar,
             // las pruebas que apuntan a una base de datos inexistente fallarian antes de ejecutarse.
             ["Database:MigrateOnStartup"] = "false",
+            // Reloj del negocio de los ejemplos del enunciado: lunes 2026-03-02 10:00 (UTC-5).
+            ["Business:StartTime"] = "2026-03-02T10:00:00-05:00",
+            ["Business:UtcOffset"] = "-05:00",
+            ["Business:Holidays"] = "2026-03-09,2026-05-01",
         }));
         builder.ConfigureTestServices(services =>
         {

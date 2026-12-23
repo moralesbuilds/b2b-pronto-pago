@@ -38,6 +38,24 @@ public class Negotiation
     public List<NegotiationEvent> Events { get; set; } = [];
 
     /// <summary>
+    /// Estados en los que una negociacion esta activa y retiene sus facturas (RN-08). Supuesto: el enunciado no
+    /// define "negociacion activa"; los estados finales no retienen sus facturas.
+    /// </summary>
+    public static readonly NegotiationStatus[] ActiveStatuses =
+    [
+        NegotiationStatus.QUOTED,
+        NegotiationStatus.CONFIRMED,
+        NegotiationStatus.DISBURSING,
+        NegotiationStatus.DISBURSEMENT_FAILED,
+    ];
+
+    /// <summary>
+    /// Verdadero si la negociacion esta en uno de los <see cref="ActiveStatuses"/>. No se guarda en la base;
+    /// en consultas de EF usar <c>Negotiation.ActiveStatuses.Contains(n.Status)</c>.
+    /// </summary>
+    public bool IsActive => ActiveStatuses.Contains(Status);
+
+    /// <summary>
     /// Cambia el estado si <see cref="NegotiationStateMachine"/> lo permite y registra el evento STATUS_CHANGED.
     /// Si no esta permitido lanza la excepcion sin modificar la negociacion.
     /// </summary>
