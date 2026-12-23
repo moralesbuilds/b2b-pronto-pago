@@ -50,6 +50,16 @@ builder.Services.AddAuthorization();
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
+
+// Correr las migraciones antes de iniciar el backend. Se puede desactivar con Database__MigrateOnStartup=false
+// (las pruebas de integracion lo hacen: migran el contenedor por su cuenta y algunas simulan una base de datos caida).
+if (app.Configuration.GetValue("Database:MigrateOnStartup", defaultValue: true))
+{
+    using var scope = app.Services.CreateScope();
+    var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    await dbContext.Database.MigrateAsync();
+}
+
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapOpenApi();

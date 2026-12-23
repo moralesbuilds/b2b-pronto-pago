@@ -74,6 +74,7 @@ Las variables se definen en `.env` (copia de `.env.example`, en la raíz del rep
 | `POSTGRES_USER` | Usuario de PostgreSQL | `postgres` |
 | `POSTGRES_PASSWORD` | Contraseña de PostgreSQL | `postgres` |
 | `ConnectionStrings__Default` | Cadena de conexión del backend a PostgreSQL. Dentro de Docker el host es `db`; si ejecutas el backend fuera de Docker usa `localhost` | `Host=db;Port=5432;Database=prontopago;Username=postgres;Password=postgres` |
+| `Database__MigrateOnStartup` | Opcional (por defecto `true`). Si es `true`, el backend aplica las migraciones pendientes de EF Core al iniciar. Las pruebas de integración lo ponen en `false` | `true` |
 | `Jwt__Secret` | Clave con la que el backend firma (HS256) y valida los tokens JWT. Mínimo 32 bytes; el backend no inicia si es más corta. Genérala con `openssl rand -base64 48` y no la publiques | `kR8v...` (salida de `openssl rand -base64 48`) |
 | `Jwt__Issuer` | Emisor del token (claim `iss`). Los tokens con otro emisor se rechazan | `http://localhost:5000` |
 | `Jwt__Audience` | Destinatario del token (claim `aud`). Los tokens con otra audiencia se rechazan | `prontopago-frontend` |

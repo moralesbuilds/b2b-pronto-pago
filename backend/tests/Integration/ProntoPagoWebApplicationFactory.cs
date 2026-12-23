@@ -24,12 +24,15 @@ public class ProntoPagoWebApplicationFactory : WebApplicationFactory<Program>, I
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        builder.UseSetting("ConnectionStrings:Default", _dbContainer.GetConnectionString());
         builder.ConfigureAppConfiguration(config => config.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Jwt:Secret"] = "clave-de-pruebas-de-integracion-de-al-menos-32-bytes",
             ["Jwt:Issuer"] = "https://demo.test",
             ["Jwt:Audience"] = "test-audience",
+            ["ConnectionStrings:Default"] = _dbContainer.GetConnectionString(),
+            // Las migraciones se aplican en InitializeAsync; si el host migrara al iniciar,
+            // las pruebas que apuntan a una base de datos inexistente fallarian antes de ejecutarse.
+            ["Database:MigrateOnStartup"] = "false",
         }));
         builder.ConfigureTestServices(services =>
         {
@@ -43,7 +46,7 @@ public class ProntoPagoWebApplicationFactory : WebApplicationFactory<Program>, I
     {
         // Inicia el contenedor de docker
         await _dbContainer.StartAsync();
-        
+
         // Inicia el web host y ejecuta las migraciones de EF Core
         using var scope = Services.CreateScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
