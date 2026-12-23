@@ -293,6 +293,10 @@ input[type='checkbox']:disabled {
   padding: 1rem 0.5rem;
 }
 
+.sidebar__footer {
+  display: none;
+}
+
 .sidebar ul {
   list-style: none;
   margin: 0;
@@ -414,15 +418,23 @@ input[type='checkbox']:disabled {
   }
 
   .sidebar--open {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .sidebar__footer {
     display: block;
+    margin-top: auto;
+    padding-top: 1rem;
+    border-top: 1px solid var(--color-border);
+  }
+
+  .signout--topbar {
+    display: none;
   }
 
   .content {
     padding: 1rem;
-  }
-
-  .topbar__end .btn {
-    padding: 0.5rem 0.75rem;
   }
 
   /* La tabla se apila como tarjetas: cada celda muestra su encabezado. */
@@ -487,6 +499,6 @@ input[type='checkbox']:disabled {
 
 @media (max-width: 420px) {
   .user-name {
-    max-width: 8rem;
+    max-width: 12rem;
   }
 }

@@ -28,7 +28,7 @@ import { MENU } from '../core/menu';
       </div>
       <div class="topbar__end">
         <span class="user-name" title="{{ user()?.username }}">{{ user()?.name }}</span>
-        <button type="button" class="btn btn--secondary" (click)="auth.signOut()">
+        <button type="button" class="btn btn--secondary signout--topbar" (click)="auth.signOut()">
           Cerrar sesion
         </button>
       </div>
@@ -55,6 +55,13 @@ import { MENU } from '../core/menu';
             </li>
           }
         </ul>
+
+        <!-- En mobile el boton de cerrar sesion vive al fondo del menu (drawer). -->
+        <div class="sidebar__footer">
+          <button type="button" class="btn btn--secondary btn--block" (click)="auth.signOut()">
+            Cerrar sesion
+          </button>
+        </div>
       </nav>
 
       <main id="contenido" class="content" tabindex="-1">

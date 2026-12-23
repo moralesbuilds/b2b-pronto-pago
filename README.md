@@ -198,7 +198,7 @@ Una factura puede tener varios motivos a la vez; `eligible` es `true` solo si la
 ```bash
 [TODO: pruebas unitarias]
 [TODO: pruebas de integración]
-[TODO: pruebas del frontend]
+cd frontend && npx ng test --watch=false   # pruebas del frontend (Vitest)
 ```
 
 ## Estructura del repositorio
