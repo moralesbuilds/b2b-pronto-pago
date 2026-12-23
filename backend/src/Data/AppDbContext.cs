@@ -143,10 +143,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             evt.HasKey(e => e.Id);
             evt.Property(e => e.Id).HasColumnType("bigint").UseIdentityByDefaultColumn();
             evt.Property(e => e.EventType).HasConversion<string>().HasColumnType("text").IsRequired();
-            evt.Property(e => e.FromStatus).HasConversion<string>().HasColumnType("text").IsRequired();
+            // Nulo solo en el evento de creacion (RN-20: la negociacion no tenia estado anterior).
+            evt.Property(e => e.FromStatus).HasConversion<string>().HasColumnType("text");
             evt.Property(e => e.ToStatus).HasConversion<string>().HasColumnType("text").IsRequired();
             evt.Property(e => e.Actor).HasColumnType("text").IsRequired();
             evt.Property(e => e.OccurredAt).HasColumnType("timestamptz").HasDefaultValueSql("now()").IsRequired();
+            evt.Property(e => e.CorrelationId).HasColumnType("text").IsRequired();
 
             evt.HasOne<Negotiation>().WithMany(n => n.Events)
                 .HasForeignKey(e => e.NegotiationId)

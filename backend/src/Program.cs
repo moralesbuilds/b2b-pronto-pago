@@ -35,11 +35,13 @@ builder.Services.AddOptions<BusinessOptions>()
     .BindConfiguration(BusinessOptions.SectionName)
     .Validate(o => o.TryParseHolidays(out _), "Business:Holidays debe ser una lista de fechas yyyy-MM-dd separadas por coma")
     .ValidateOnStart();
-builder.Services.AddScoped<IBusinessClock, BusinessClock>();
+// Singleton: el reloj arranca una sola vez al iniciar el backend; con scoped cada solicitud volveria a StartTime.
+builder.Services.AddSingleton<IBusinessClock, BusinessClock>();
 builder.Services.AddScoped(sp => new BusinessCalendar(sp.GetRequiredService<IOptions<BusinessOptions>>().Value.ParseHolidays()));
 
 // RN-18: toda escritura pasa por el servicio de idempotencia (cabecera Idempotency-Key).
 builder.Services.AddScoped<IdempotencyService>();
+builder.Services.AddScoped<QuoteService>();
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
 builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)

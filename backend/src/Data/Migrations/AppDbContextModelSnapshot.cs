@@ -167,12 +167,15 @@ namespace ProntoPago.Backend.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("CorrelationId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<string>("EventType")
                         .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<string>("FromStatus")
-                        .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<long>("NegotiationId")

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
@@ -26,6 +27,9 @@ public static class Endpoints
 
         // RF-01: facturas del proveedor autenticado con su elegibilidad (RN-08).
         app.MapGet("/invoices", ListInvoicesAsync).WithName("ListInvoices").RequireAuthorization();
+
+        // RF-02: cotizar un lote de facturas. Es una escritura: exige Idempotency-Key (RN-18).
+        app.MapPost("/quote_invoices", QuoteInvoicesAsync).WithName("QuoteInvoices").RequireAuthorization();
     }
 
     /// <summary>
@@ -85,32 +89,23 @@ public static class Endpoints
     private static async Task<IResult> ListInvoicesAsync(
         ClaimsPrincipal principal, AppDbContext db, IBusinessClock clock, BusinessCalendar calendar, CancellationToken ct)
     {
-        if (principal.FindFirstValue(AppClaims.Role) != nameof(UserRole.SUPPLIER))
-            return Results.Json(new ErrorResponse("UnauthorizedUser", "No puede acceder a esta funcionalidad como Operador"),
-                statusCode: StatusCodes.Status403Forbidden);
+        var (supplierId, forbidden) = await ResolveSupplierAsync(principal, db, ct);
+        if (forbidden is not null)
+            return forbidden;
 
-        // RN-19: el proveedor se toma del token, nunca de la solicitud.
-        var providerCode = principal.FindFirstValue(AppClaims.SupplierId);
-        var supplierId = await db.Users.AsNoTracking()
-            .Where(u => u.Provider == providerCode && u.Role == UserRole.SUPPLIER)
-            .Select(u => (long?)u.Id)
-            .SingleOrDefaultAsync(ct);
-        if (supplierId is null)
-            return Results.Json(new ErrorResponse("UnauthorizedUser", "El usuario no esta asociado a un proveedor"),
-                statusCode: StatusCodes.Status403Forbidden);
-
-        var valueDate = calendar.ValueDateFor(clock.Today);
+        var now = clock.Now;
+        var valueDate = calendar.ValueDateFor(DateOnly.FromDateTime(now.DateTime));
 
         var invoices = await db.Invoices.AsNoTracking()
             .Where(i => i.SupplierId == supplierId)
             .OrderBy(i => i.Id)
             .ToListAsync(ct);
 
-        // Facturas retenidas por una negociacion activa del proveedor (equivale a Negotiation.IsActive, traducido a SQL).
-        var inActiveNegotiation = (await db.NegotiationInvoices.AsNoTracking()
-            .Where(ni => ni.Negotiation.SupplierId == supplierId
-                         && Negotiation.ActiveStatuses.Contains(ni.Negotiation.Status))
-            .Select(ni => ni.InvoiceId)
+        // Facturas retenidas por una negociacion activa del proveedor; una cotizacion vencida ya no las retiene.
+        var inActiveNegotiation = (await db.Negotiations.AsNoTracking()
+            .Where(n => n.SupplierId == supplierId)
+            .Where(Negotiation.HoldsInvoicesAt(now))
+            .SelectMany(n => n.Invoices.Select(ni => ni.InvoiceId))
             .ToListAsync(ct))
             .ToHashSet();
 
@@ -122,6 +117,73 @@ public static class Endpoints
         }).ToList();
 
         return Results.Ok(new InvoiceListResponse(valueDate, items));
+    }
+
+    /// <summary>
+    /// RF-02: cotiza un lote de facturas del proveedor autenticado.
+    /// <list type="bullet">
+    /// <item>201 "ok": todas las facturas son validas; se guarda la negociacion en QUOTED con su evento (RN-20).</item>
+    /// <item>422 "failed": alguna factura falla; se explica cada una y no se guarda nada (RN-09).</item>
+    /// <item>400 "InvalidRequest" / "InvalidBatchSize": cuerpo invalido o lote fuera de 1 a 50 facturas.</item>
+    /// <item>400 / 422 de <see cref="IdempotencyService"/>: falta la Idempotency-Key o se reuso en otra ruta.</item>
+    /// <item>403 "UnauthorizedUser": quien cotiza no es un proveedor. Sin token valido el middleware responde 401.</item>
+    /// </list>
+    /// </summary>
+    private static async Task<IResult> QuoteInvoicesAsync(
+        HttpRequest request, ClaimsPrincipal principal, AppDbContext db, IdempotencyService idempotency, QuoteService quotes,
+        CancellationToken ct)
+    {
+        var (supplierId, forbidden) = await ResolveSupplierAsync(principal, db, ct);
+        if (forbidden is not null)
+            return forbidden;
+
+        QuoteInvoicesRequest? body;
+        try
+        {
+            body = await request.ReadFromJsonAsync<QuoteInvoicesRequest>(ct);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            body = null;
+        }
+
+        if (body?.Invoices is null || body.Invoices.Any(string.IsNullOrWhiteSpace))
+            return Results.BadRequest(new ErrorResponse("InvalidRequest",
+                "El cuerpo debe ser { \"invoices\": [\"<codigo de factura>\", ...] } sin codigos vacios"));
+
+        if (body.Invoices.Count is 0 or > QuoteService.MaxInvoicesPerBatch)
+            return Results.BadRequest(new ErrorResponse("InvalidBatchSize",
+                $"El lote debe tener de 1 a {QuoteService.MaxInvoicesPerBatch} facturas"));
+
+        var codes = body.Invoices.Select(code => code!.Trim()).ToList();
+        // RN-20: la traza W3C de la solicitud (respeta la cabecera traceparent) une el evento con los logs.
+        var correlationId = Activity.Current?.TraceId.ToHexString() ?? request.HttpContext.TraceIdentifier;
+
+        return await idempotency.ExecuteAsync(request, supplierId,
+            token => quotes.QuoteAsync(supplierId, codes, correlationId, token), ct);
+    }
+
+    /// <summary>
+    /// RN-19: el proveedor se toma del token, nunca de la solicitud. Devuelve su Users.Id, o un 403 si quien
+    /// llama no es un proveedor o su codigo no corresponde a un usuario proveedor.
+    /// </summary>
+    private static async Task<(long SupplierId, IResult? Forbidden)> ResolveSupplierAsync(
+        ClaimsPrincipal principal, AppDbContext db, CancellationToken ct)
+    {
+        if (principal.FindFirstValue(AppClaims.Role) != nameof(UserRole.SUPPLIER))
+            return (0, Results.Json(new ErrorResponse("UnauthorizedUser", "No puede acceder a esta funcionalidad como Operador"),
+                statusCode: StatusCodes.Status403Forbidden));
+
+        var providerCode = principal.FindFirstValue(AppClaims.SupplierId);
+        var supplierId = await db.Users.AsNoTracking()
+            .Where(u => u.Provider == providerCode && u.Role == UserRole.SUPPLIER)
+            .Select(u => (long?)u.Id)
+            .SingleOrDefaultAsync(ct);
+
+        return supplierId is { } id
+            ? (id, null)
+            : (0, Results.Json(new ErrorResponse("UnauthorizedUser", "El usuario no esta asociado a un proveedor"),
+                statusCode: StatusCodes.Status403Forbidden));
     }
 
     private static IResult InvalidCredentials() =>

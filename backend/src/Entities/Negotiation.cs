@@ -1,7 +1,26 @@
+using System.Linq.Expressions;
+
 namespace ProntoPago.Backend.Entities;
 
 public class Negotiation
 {
+    /// <summary>
+    /// RN-10: vigencia maxima de una cotizacion (tambien vence antes si cambia el dia habil).
+    /// </summary>
+    public static readonly TimeSpan QuoteValidity = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// Estados en los que una negociacion esta activa y retiene sus facturas (RN-08). Supuesto: el enunciado no
+    /// define "negociacion activa"; los estados finales no retienen sus facturas.
+    /// </summary>
+    public static readonly NegotiationStatus[] ActiveStatuses =
+    [
+        NegotiationStatus.QUOTED,
+        NegotiationStatus.CONFIRMED,
+        NegotiationStatus.DISBURSING,
+        NegotiationStatus.DISBURSEMENT_FAILED,
+    ];
+
     public long Id { get; set; }
 
     /// <summary>
@@ -38,29 +57,51 @@ public class Negotiation
     public List<NegotiationEvent> Events { get; set; } = [];
 
     /// <summary>
-    /// Estados en los que una negociacion esta activa y retiene sus facturas (RN-08). Supuesto: el enunciado no
-    /// define "negociacion activa"; los estados finales no retienen sus facturas.
-    /// </summary>
-    public static readonly NegotiationStatus[] ActiveStatuses =
-    [
-        NegotiationStatus.QUOTED,
-        NegotiationStatus.CONFIRMED,
-        NegotiationStatus.DISBURSING,
-        NegotiationStatus.DISBURSEMENT_FAILED,
-    ];
-
-    /// <summary>
     /// Verdadero si la negociacion esta en uno de los <see cref="ActiveStatuses"/>. No se guarda en la base;
     /// en consultas de EF usar <c>Negotiation.ActiveStatuses.Contains(n.Status)</c>.
     /// </summary>
     public bool IsActive => ActiveStatuses.Contains(Status);
 
     /// <summary>
-    /// Cambia el estado si <see cref="NegotiationStateMachine"/> lo permite y registra el evento STATUS_CHANGED.
+    /// RN-08 / RN-10: la negociacion retiene sus facturas en <paramref name="now"/>. Es activa y, si sigue en QUOTED,
+    /// su cotizacion no ha vencido: una cotizacion vencida libera sus facturas aunque nadie la haya pasado a EXPIRED.
+    /// Traducible a SQL.
+    /// </summary>
+    public static Expression<Func<Negotiation, bool>> HoldsInvoicesAt(DateTimeOffset now)
+    {
+        // Npgsql solo acepta DateTimeOffset con desfase 0 para columnas timestamptz.
+        var utcNow = now.ToUniversalTime();
+        return n => ActiveStatuses.Contains(n.Status)
+                    && !(n.Status == NegotiationStatus.QUOTED && n.ExpiresAt <= utcNow);
+    }
+
+    /// <summary>
+    /// RN-20: registra el nacimiento de la negociacion en QUOTED (evento STATUS_CHANGED sin estado anterior).
+    /// Se llama una sola vez, al crear la cotizacion.
+    /// </summary>
+    public void RecordQuoted(NegotiationActor actor, DateTimeOffset occurredAt, string correlationId)
+    {
+        if (Status != NegotiationStatus.QUOTED || Events.Count > 0)
+            throw new InvalidOperationException("Solo una negociacion nueva en QUOTED registra su creacion.");
+
+        Events.Add(new NegotiationEvent
+        {
+            NegotiationId = Id,
+            EventType = NegotiationEventType.STATUS_CHANGED,
+            FromStatus = null,
+            ToStatus = NegotiationStatus.QUOTED,
+            Actor = actor.ToString(),
+            OccurredAt = occurredAt,
+            CorrelationId = correlationId,
+        });
+    }
+
+    /// <summary>
+    /// Cambia el estado si <see cref="NegotiationStateMachine"/> lo permite y registra el evento STATUS_CHANGED (RN-20).
     /// Si no esta permitido lanza la excepcion sin modificar la negociacion.
     /// </summary>
     /// <exception cref="InvalidNegotiationTransitionException">La transicion o el actor no estan permitidos.</exception>
-    public void TransitionTo(NegotiationStatus to, NegotiationActor actor, DateTimeOffset occurredAt)
+    public void TransitionTo(NegotiationStatus to, NegotiationActor actor, DateTimeOffset occurredAt, string correlationId)
     {
         var from = Status;
         NegotiationStateMachine.EnsureCanTransition(from, to, actor);
@@ -74,6 +115,7 @@ public class Negotiation
             ToStatus = to,
             Actor = actor.ToString(),
             OccurredAt = occurredAt,
+            CorrelationId = correlationId,
         });
     }
 }

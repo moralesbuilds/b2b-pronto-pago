@@ -306,7 +306,63 @@ PRIMARY KEY (Key, UserId)
 **Decisión:** Aceptar el resultado y tambien aceptar la mejora de las pruebas. \
 **Verificación:** Lectura de codigo, ejecucion de pruebas, verificacion del esquema directamente en la base de datos.
 
-### 8. [Titulo corto] · [Fecha y hora en orden cronologico]
+### 8. Cotizacion de un lote · 2026-12-23 01:30 PM
+**Herramienta:** Claude Code Opus 5.6 \
+**Prompt:**
+```text
+Implementar nuevo endpoint POST /quote_invoices para realizar una nueva cotizacion sobre las facturas
+Requerimientos:
+- RF-02: Cotizar un lote: detalle por factura, totales, fecha valor, plazo, tasa y vigencia.
+
+Reglas de negocio:
+- RN-01: Solo USD, 2 decimales, aritmética decimal exacta. El descuento y la comisión se redondean una vez por
+factura, con mitad hacia arriba (0,005 sube a 0,01). Los totales suman valores ya redondeados.
+- RN-02: Fecha valor: hoy si es día hábil. Si no, el siguiente día hábil (lunes a viernes,
+  sin festivos: 2026-03-09 y 2026-05-01).
+- RN-03: Plazo = días calendario entre la fecha valor y el vencimiento.
+- RN-04: Tasa anual según el plazo; aplica a la factura completa.
+  10 a 30: 9,00 % | 31 a 60: 10,50 % | 61 a 90: 12,00 % | 91 a 120: 13,50 %
+- RN-05: Descuento = valor × tasa × plazo / 360.
+- RN-06: Comisión = el mayor entre 2,00 y valor × 0,5 %.
+- RN-07: Neto = valor − descuento − comisión. Debe ser mayor que 0.
+- RN-08: Una factura es elegible si está AVAILABLE, es del proveedor, su plazo está entre
+  10 y 120 días, vale 100,00 o más y no está en una negociación activa.
+- RN-09: De 1 a 50 facturas del mismo proveedor, sin repetidas. Es todo o nada: si una
+  falla, se rechaza todo y se explica el motivo de cada factura.
+- RN-10: Simular no reserva nada. La cotización se guarda y vence a los 15 minutos o al
+  cambiar el día hábil.
+- RN-18: Toda escritura exige Idempotency-Key. Misma clave y mismo contenido: misma
+  respuesta, sin efectos nuevos. Misma clave y otro contenido: error. Sin clave: error.
+- RN-19: JWT obligatorio. Un proveedor solo ve lo suyo. El cliente envía solo
+  identificadores de facturas, nunca montos, tasas ni estados.
+- RN-20: Cada cambio de estado deja un registro que no se edita ni se borra: quién,
+  cuándo, de qué a qué estado y un identificador de correlación.
+
+Decisiones mias:
+- Cotizar es una escritura as que requiere el servicio @backend/src/Services/IdempotencyService.cs
+- Solo SUPPLIER puede cotizar. OPERATOR recibe 403.
+- Una factura ajena y una inexistente devuelven el mismo codigo de error: INVOICE_NOT_FOUND.
+- Un lote rechazado no guarda ninguna negociación.
+- Cotizar no valida el cupo; eso ocurre al confirmar.
+- Guardar un registro NegotiationEvent de que se realizo una cotizacion por parte del SUPPLIER.
+- Devolver la respuesta con el siguiente formato:
+{
+    "result": "ok" | "failed" si hay al menos una que fallo
+    "invoices": [
+        { <Si el invoice es valido incluir el codigo de la factura y los valores solicitados en RF-02> },
+        { <Si el invoice no es valido, incluir codigo de la factura, codigo de error y el mensaje del error">}
+    ],
+    "negotiationId": <...>,
+    "expiresAt": <...>,
+    "totals": <...>
+}
+```
+**Objetivo y contexto:** Se queria lograr el endpoint para que un proveedor pudiera cotizar facturas. Se dio de contexto todas las reglas de negocios involucradas y las decisiones propias tomadas. \
+**Resultado:** El agente implemento el nuevo endpoint cumpliendo las reglas de negocios y sobre las decisiones mias realizo varios cambios que no habia preguntado como: Por cada invoice se devuelve una lista de errores en ves de un solo error. Verificar que solo haya un solo pagador por lote. Cotizaciones expiradas libera las facturas tanto en en el nuevo endpoint como en el endpoint GET /invoices. Corrigio un bug que yo habia introducido al cambiar IBusinessClock de Singleton a Scoped, el agente lo revertio. Y la bitacora de negociaciones ya no requiere evento previo y se agrego CorrelationId a cada entrada. \
+**Decisión:** Se acepto los cambios despues de verificar con ajustes menores. \
+**Verificación:** Ejecucion de pruebas, ejecucion manual de los endpoints y revision de codigo.
+
+### 9. [Titulo corto] · [Fecha y hora en orden cronologico]
 **Herramienta:** Claude Code Opus 5.6 \
 **Prompt:**
 ```text

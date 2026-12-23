@@ -53,6 +53,7 @@ public class NegotiationsTests
     }
 
     private static readonly DateTimeOffset Now = new(2026, 1, 15, 12, 5, 0, TimeSpan.Zero);
+    private const string CorrelationId = "corr-test";
 
     /// <summary>
     /// Camino valido desde QUOTED hasta cada estado. Como <see cref="Negotiation.Status"/> no se puede
@@ -113,7 +114,7 @@ public class NegotiationsTests
         var negotiation = CreateNegotiation();
         foreach (var (to, actor) in PathFromQuoted[status])
         {
-            negotiation.TransitionTo(to, actor, Now);
+            negotiation.TransitionTo(to, actor, Now, CorrelationId);
         }
         return negotiation;
     }
@@ -152,7 +153,7 @@ public class NegotiationsTests
         var negotiation = CreateNegotiationIn(from);
         var eventsBefore = negotiation.Events.Count;
 
-        negotiation.TransitionTo(to, actor, Now);
+        negotiation.TransitionTo(to, actor, Now, CorrelationId);
 
         Assert.Equal(to, negotiation.Status);
         Assert.Equal(eventsBefore + 1, negotiation.Events.Count);
@@ -164,7 +165,7 @@ public class NegotiationsTests
         var negotiation = CreateNegotiation();
         var occurredAt = new DateTimeOffset(2026, 1, 15, 12, 7, 30, TimeSpan.Zero);
 
-        negotiation.TransitionTo(NegotiationStatus.CONFIRMED, NegotiationActor.SUPPLIER, occurredAt);
+        negotiation.TransitionTo(NegotiationStatus.CONFIRMED, NegotiationActor.SUPPLIER, occurredAt, CorrelationId);
 
         var evt = Assert.Single(negotiation.Events);
         Assert.Equal(negotiation.Id, evt.NegotiationId);
@@ -173,6 +174,33 @@ public class NegotiationsTests
         Assert.Equal(NegotiationStatus.CONFIRMED, evt.ToStatus);
         Assert.Equal(nameof(NegotiationActor.SUPPLIER), evt.Actor);
         Assert.Equal(occurredAt, evt.OccurredAt);
+        Assert.Equal(CorrelationId, evt.CorrelationId);
+    }
+
+    [Fact]
+    public void RecordQuoted_NewNegotiation_RecordsCreationEventWithoutPreviousStatus()
+    {
+        var negotiation = CreateNegotiation();
+
+        negotiation.RecordQuoted(NegotiationActor.SUPPLIER, Now, CorrelationId);
+
+        var evt = Assert.Single(negotiation.Events);
+        Assert.Equal(NegotiationEventType.STATUS_CHANGED, evt.EventType);
+        Assert.Null(evt.FromStatus);
+        Assert.Equal(NegotiationStatus.QUOTED, evt.ToStatus);
+        Assert.Equal(nameof(NegotiationActor.SUPPLIER), evt.Actor);
+        Assert.Equal(Now, evt.OccurredAt);
+        Assert.Equal(CorrelationId, evt.CorrelationId);
+    }
+
+    [Fact]
+    public void RecordQuoted_CalledTwice_Throws()
+    {
+        var negotiation = CreateNegotiation();
+        negotiation.RecordQuoted(NegotiationActor.SUPPLIER, Now, CorrelationId);
+
+        Assert.Throws<InvalidOperationException>(() => negotiation.RecordQuoted(NegotiationActor.SUPPLIER, Now, CorrelationId));
+        Assert.Single(negotiation.Events);
     }
 
     [Theory]
@@ -183,7 +211,7 @@ public class NegotiationsTests
         var negotiation = CreateNegotiationIn(from);
         var eventsBefore = negotiation.Events.ToList();
 
-        var ex = Assert.Throws<InvalidNegotiationTransitionException>(() => negotiation.TransitionTo(to, actor, Now));
+        var ex = Assert.Throws<InvalidNegotiationTransitionException>(() => negotiation.TransitionTo(to, actor, Now, CorrelationId));
 
         Assert.Equal(from, ex.From);
         Assert.Equal(to, ex.To);
@@ -214,7 +242,7 @@ public class NegotiationsTests
         {
             var negotiation = CreateNegotiationIn(terminal);
 
-            Assert.Throws<InvalidNegotiationTransitionException>(() => negotiation.TransitionTo(to, actor, Now));
+            Assert.Throws<InvalidNegotiationTransitionException>(() => negotiation.TransitionTo(to, actor, Now, CorrelationId));
             Assert.Equal(terminal, negotiation.Status);
         }
     }
@@ -224,9 +252,9 @@ public class NegotiationsTests
     {
         var negotiation = CreateNegotiation();
 
-        negotiation.TransitionTo(NegotiationStatus.CONFIRMED, NegotiationActor.SUPPLIER, Now);
-        negotiation.TransitionTo(NegotiationStatus.DISBURSING, NegotiationActor.SYSTEM, Now);
-        negotiation.TransitionTo(NegotiationStatus.DISBURSED, NegotiationActor.SYSTEM, Now);
+        negotiation.TransitionTo(NegotiationStatus.CONFIRMED, NegotiationActor.SUPPLIER, Now, CorrelationId);
+        negotiation.TransitionTo(NegotiationStatus.DISBURSING, NegotiationActor.SYSTEM, Now, CorrelationId);
+        negotiation.TransitionTo(NegotiationStatus.DISBURSED, NegotiationActor.SYSTEM, Now, CorrelationId);
 
         Assert.Equal(NegotiationStatus.DISBURSED, negotiation.Status);
         Assert.Equal(
@@ -243,10 +271,10 @@ public class NegotiationsTests
     {
         var negotiation = CreateNegotiationIn(NegotiationStatus.DISBURSING);
 
-        negotiation.TransitionTo(NegotiationStatus.DISBURSEMENT_FAILED, NegotiationActor.SYSTEM, Now);
-        negotiation.TransitionTo(NegotiationStatus.DISBURSING, NegotiationActor.OPERATOR, Now);
-        negotiation.TransitionTo(NegotiationStatus.DISBURSEMENT_FAILED, NegotiationActor.SYSTEM, Now);
-        negotiation.TransitionTo(NegotiationStatus.CLOSED, NegotiationActor.OPERATOR, Now);
+        negotiation.TransitionTo(NegotiationStatus.DISBURSEMENT_FAILED, NegotiationActor.SYSTEM, Now, CorrelationId);
+        negotiation.TransitionTo(NegotiationStatus.DISBURSING, NegotiationActor.OPERATOR, Now, CorrelationId);
+        negotiation.TransitionTo(NegotiationStatus.DISBURSEMENT_FAILED, NegotiationActor.SYSTEM, Now, CorrelationId);
+        negotiation.TransitionTo(NegotiationStatus.CLOSED, NegotiationActor.OPERATOR, Now, CorrelationId);
 
         Assert.Equal(NegotiationStatus.CLOSED, negotiation.Status);
     }

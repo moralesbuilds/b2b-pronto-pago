@@ -30,7 +30,7 @@ public class BusinessClock(IOptions<BusinessOptions> options, TimeProvider timeP
     private readonly DateTimeOffset _realStart = timeProvider.GetUtcNow();
     private readonly TimeSpan _utcOffset = options.Value.UtcOffset;
 
-  public DateTimeOffset Now
+    public DateTimeOffset Now
     {
         get
         {

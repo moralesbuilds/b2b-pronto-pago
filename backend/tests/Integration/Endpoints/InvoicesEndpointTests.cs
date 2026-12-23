@@ -41,6 +41,8 @@ public class InvoicesEndpointTests(ProntoPagoWebApplicationFactory factory) : Ba
         ("T-110", 1000.00m, new(2026, 4, 1), InvoiceStatus.AVAILABLE, ["IN_ACTIVE_NEGOTIATION"], 30),
         // En una negociacion QUOTED (activa).
         ("T-111", 1000.00m, new(2026, 4, 1), InvoiceStatus.AVAILABLE, ["IN_ACTIVE_NEGOTIATION"], 30),
+        // En una negociacion QUOTED cuya cotizacion ya vencio (RN-10): no la retiene.
+        ("T-112", 1000.00m, new(2026, 4, 1), InvoiceStatus.AVAILABLE, [], 30),
     ];
 
     private static readonly string[] Supplier2Codes = ["T-201", "T-202"];
@@ -74,6 +76,8 @@ public class InvoicesEndpointTests(ProntoPagoWebApplicationFactory factory) : Ba
 
         AddNegotiation(db, supplier1.Id, invoices.Single(i => i.Code == "T-110"), NegotiationStatus.CONFIRMED);
         AddNegotiation(db, supplier1.Id, invoices.Single(i => i.Code == "T-111"), NegotiationStatus.QUOTED);
+        AddNegotiation(db, supplier1.Id, invoices.Single(i => i.Code == "T-112"), NegotiationStatus.QUOTED,
+            quotedAt: BusinessNow.AddHours(-1));
         await db.SaveChangesAsync();
     }
 
@@ -166,8 +170,10 @@ public class InvoicesEndpointTests(ProntoPagoWebApplicationFactory factory) : Ba
         Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token!.Token);
     }
 
-    private static void AddNegotiation(AppDbContext db, long supplierId, Invoice invoice, NegotiationStatus status)
+    private static void AddNegotiation(AppDbContext db, long supplierId, Invoice invoice, NegotiationStatus status,
+        DateTimeOffset? quotedAt = null)
     {
+        var quoted = quotedAt ?? BusinessNow;
         var negotiation = new Negotiation
         {
             Payer = invoice.Payer,
@@ -177,8 +183,8 @@ public class InvoicesEndpointTests(ProntoPagoWebApplicationFactory factory) : Ba
             TotalDiscount = 10m,
             TotalCommission = 5m,
             TotalNet = invoice.Amount - 15m,
-            QuotedAt = BusinessNow.ToUniversalTime(),
-            ExpiresAt = BusinessNow.AddMinutes(15).ToUniversalTime(),
+            QuotedAt = quoted.ToUniversalTime(),
+            ExpiresAt = quoted.AddMinutes(15).ToUniversalTime(),
             Invoices =
             [
                 new NegotiationInvoice
@@ -191,7 +197,7 @@ public class InvoicesEndpointTests(ProntoPagoWebApplicationFactory factory) : Ba
 
         // Status solo cambia por la maquina de estados (RN-13).
         if (status == NegotiationStatus.CONFIRMED)
-            negotiation.TransitionTo(NegotiationStatus.CONFIRMED, NegotiationActor.SUPPLIER, BusinessNow.ToUniversalTime());
+            negotiation.TransitionTo(NegotiationStatus.CONFIRMED, NegotiationActor.SUPPLIER, BusinessNow.ToUniversalTime(), "test");
 
         db.Negotiations.Add(negotiation);
     }

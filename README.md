@@ -167,6 +167,62 @@ Una factura puede tener varios motivos a la vez; `eligible` es `true` solo si la
 { "code": "UnauthorizedUser", "message": "No puede acceder a esta funcionalidad como Operador" }
 ```
 
+## Cotizar un lote (RF-02)
+
+`POST /quote_invoices` cotiza de 1 a 50 facturas del proveedor autenticado y guarda la cotización como una negociación `QUOTED`. Es una escritura: exige la cabecera `Idempotency-Key` (un UUID). El cliente envía solo los códigos de las facturas; montos, tasas y estados los calcula el servidor (RN-19).
+
+```http
+POST /quote_invoices
+Authorization: Bearer <token de proveedor>
+Idempotency-Key: 6f1c2f9e-3b4a-4c55-9a7e-0d2b8f1e4a10
+Content-Type: application/json
+
+{ "invoices": ["INV-002", "INV-003"] }
+```
+
+Si todas las facturas son válidas responde `201` con el detalle por factura, los totales, la fecha valor y la vigencia. `annualRate` es una fracción (`0.09` = 9,00 %):
+
+```json
+{
+  "result": "ok",
+  "invoices": [
+    { "invoice": "INV-002", "amount": 2500.50, "dueDate": "2026-04-01", "termDays": 30, "annualRate": 0.09,
+      "discount": 18.75, "commission": 12.50, "net": 2469.25 },
+    { "invoice": "INV-003", "amount": 1006.00, "dueDate": "2026-04-01", "termDays": 30, "annualRate": 0.09,
+      "discount": 7.55, "commission": 5.03, "net": 993.42 }
+  ],
+  "negotiationId": 1,
+  "valueDate": "2026-03-02",
+  "expiresAt": "2026-03-02T10:15:00-05:00",
+  "totals": { "amount": 3506.50, "discount": 26.30, "commission": 17.53, "net": 3462.67 }
+}
+```
+
+Si alguna falla responde `422` con `"result": "failed"`, explica cada factura y no guarda nada (RN-09). Las facturas válidas del lote también traen su cálculo:
+
+```json
+{
+  "result": "failed",
+  "invoices": [
+    { "invoice": "INV-002", "amount": 2500.50, "dueDate": "2026-04-01", "termDays": 30, "annualRate": 0.09,
+      "discount": 18.75, "commission": 12.50, "net": 2469.25 },
+    { "invoice": "INV-005", "errors": [ { "code": "TERM_TOO_SHORT", "message": "El plazo es de 4 dias; el minimo es 10." } ] },
+    { "invoice": "INV-010", "errors": [ { "code": "INVOICE_NOT_FOUND", "message": "La factura no existe." } ] }
+  ]
+}
+```
+
+Además de los códigos de RN-08 (tabla anterior):
+
+| Código | Motivo |
+|---|---|
+| `INVOICE_NOT_FOUND` | La factura no existe o es de otro proveedor (misma respuesta en ambos casos) |
+| `DUPLICATE_INVOICE` | El código aparece más de una vez en el lote |
+| `PAYER_MISMATCH` | La factura es de otro pagador que la primera factura encontrada del lote |
+| `NET_NOT_POSITIVE` | El neto no es mayor que 0 (RN-07). Con las reglas actuales no ocurre en una factura elegible |
+
+Otras respuestas: `400` `InvalidRequest` (cuerpo inválido o con códigos vacíos), `400` `InvalidBatchSize` (0 o más de 50 facturas), `400` `MissingIdempotencyKey` / `InvalidIdempotencyKey`, `401` sin token y `403` `UnauthorizedUser` con un token de operador. Repetir la misma clave devuelve la misma respuesta (también un `422`) con la cabecera `Idempotent-Replayed: true`.
+
 ## Ejemplo de uso
 
 1. [TODO: Paso y solicitud]
@@ -239,12 +295,20 @@ Lo que el enunciado no define y yo decidi:
 | RN-18 ("mismo contenido") | No se define qué hace que dos solicitudes sean iguales. | Se comparan el método y la ruta (`POST /negotiations`). La misma clave en otra ruta responde 422 `IdempotencyKeyReused`. El cuerpo todavía no se compara (ver Limitaciones). |
 | RN-18 (respuestas de error) | No se define si un error también se repite. | Si la operación responde 4xx o 5xx, sus cambios se deshacen y se guarda el error: repetir la clave devuelve el mismo error. Si la operación falla con una excepción inesperada, no se guarda nada y la clave se puede reintentar. |
 | RN-18 (vigencia) | Solo se pide un mínimo de 24 horas. | La clave vale exactamente 24 horas, contadas desde `CreatedAt` con el reloj de la base. Si se repite después, el servicio borra el registro vencido y ejecuta la operación como una solicitud nueva. |
+| RF-02 (identificador de factura) | No se define con qué identificador el cliente pide las facturas. | Con el código de la factura (`"INV-001"`), que es único. Así cada línea de la respuesta, también una inexistente, se identifica por el código que envió el cliente. |
+| RF-02 (motivos por factura) | La respuesta pedida muestra un código y un mensaje de error por factura. | Una factura puede fallar por varios motivos a la vez; se devuelven todos en `errors`, como en `GET /invoices`. |
+| RN-09 (varios pagadores) | Una negociación tiene un solo pagador, pero el enunciado solo exige que las facturas sean del mismo proveedor. | Todas las facturas del lote deben ser del mismo pagador; la que no lo sea falla con `PAYER_MISMATCH`. |
+| RN-10 (cambio de día hábil) | No se define a qué hora cambia el día hábil. | Cambia cuando cambia la fecha valor: a la medianoche (hora del negocio) siguiente a la fecha valor. A las 23:55 de un día hábil la cotización vence a las 00:00; un sábado a las 23:59 la fecha valor sigue siendo el lunes, así que solo aplican los 15 minutos. |
+| RN-10 (cotización vencida) | Aún no hay un proceso que pase las cotizaciones vencidas a `EXPIRED`. | Una cotización `QUOTED` con `ExpiresAt` pasado deja de retener sus facturas: se pueden volver a cotizar y `GET /invoices` las muestra elegibles. |
+| RN-08 (cotizaciones paralelas) | No se define qué pasa si dos cotizaciones piden la misma factura a la vez. | `QuoteService` bloquea las facturas del lote (`SELECT ... FOR UPDATE`) hasta confirmar: la segunda cotización espera y luego falla con `IN_ACTIVE_NEGOTIATION`. |
+| RN-20 (correlación) | No se define de dónde sale el identificador de correlación. | Es el trace id W3C de la solicitud HTTP (respeta la cabecera `traceparent` si el cliente la envía). La creación de la cotización se registra como un cambio de estado sin estado anterior (`FromStatus` nulo) hacia `QUOTED`. |
 | Reloj del negocio | "La hora debe poder fijarse por configuración" no dice si el reloj queda detenido. | `Business__StartTime` fija la hora inicial y el reloj avanza desde ahí en tiempo real, para que las cotizaciones puedan vencer (ES-12). Los tokens JWT usan la hora real, no la del negocio. |
 
 ## Limitaciones
  
-- RN-18: la idempotencia compara método y ruta, no el cuerpo. Repetir una clave en el mismo endpoint con otro cuerpo devuelve la respuesta original en lugar de un error. Cumplirlo por completo requiere guardar un hash del cuerpo en `IdempotencyRecords`.
+- RN-18: la idempotencia compara método y ruta, no el cuerpo. Repetir una clave en el mismo endpoint con otro cuerpo devuelve la respuesta original en lugar de un error (por ejemplo, `POST /quote_invoices` con otras facturas y la misma clave devuelve la cotización anterior). Cumplirlo por completo requiere guardar un hash del cuerpo en `IdempotencyRecords`.
 - Un registro de idempotencia vencido solo se borra cuando alguien vuelve a usar su clave; los que nunca se repiten quedan en la tabla, que crece con cada escritura.
+- RN-20: `NegotiationEvents` solo recibe inserciones desde el código, pero la base todavía no impide `UPDATE` ni `DELETE` sobre la tabla.
 - El worker de desembolsos y el API estan agrupados en un solo backend; no requiere otro comando de inicio ni un servicio de mensajeria pero si el backend falla, ambos componentes estaran fuera de servicio.
 
 ## Problemas frecuentes
