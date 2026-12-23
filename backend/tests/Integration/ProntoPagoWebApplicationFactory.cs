@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
@@ -24,6 +25,12 @@ public class ProntoPagoWebApplicationFactory : WebApplicationFactory<Program>, I
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("ConnectionStrings:Default", _dbContainer.GetConnectionString());
+        builder.ConfigureAppConfiguration(config => config.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Jwt:Secret"] = "clave-de-pruebas-de-integracion-de-al-menos-32-bytes",
+            ["Jwt:Issuer"] = "https://demo.test",
+            ["Jwt:Audience"] = "test-audience",
+        }));
         builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<DbContextOptions<AppDbContext>>();
@@ -50,7 +57,7 @@ public class ProntoPagoWebApplicationFactory : WebApplicationFactory<Program>, I
         {
             DbAdapter = DbAdapter.Postgres,
             SchemasToInclude = ["public"],
-            TablesToIgnore = ["__EfMigrationsHistory"],
+            TablesToIgnore = ["__EfMigrationsHistory", "Users"],
         });
     }
 

@@ -1,4 +1,3 @@
-
 namespace ProntoPago.Backend.Tests.Integration;
 
 [Collection(nameof(IntegrationTestCollection))]

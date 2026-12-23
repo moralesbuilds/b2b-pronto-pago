@@ -6,7 +6,8 @@
       "Bash(dotnet add package *)",
       "Bash(dotnet add * package *)",
       "Edit(**/*.csproj)",
-      "Write(**/*.csproj)"
+      "Write(**/*.csproj)",
+      "Edit(**/src/Data/Migrations/**.cs)"
     ]
   },
   "sandbox": {

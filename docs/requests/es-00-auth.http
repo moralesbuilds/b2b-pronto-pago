@@ -1,0 +1,68 @@
+### Ingreso (POST /signin)
+#
+# Formato: extensión REST Client de VS Code (humao.rest-client).
+#
+# Cómo reutilizarlo en otros archivos .http que requieren autenticación:
+#   1. Copia el bloque "Variables" y la solicitud de ingreso del rol que necesites
+#      (conserva su línea "# @name").
+#   2. Ejecuta primero esa solicitud; las siguientes leen el token de su respuesta:
+#        Authorization: Bearer {{tokenProveedor1}}
+#   Los tokens vencen en 1 hora; si recibes 401, vuelve a ejecutar el ingreso.
+
+# --- Variables ---
+@baseUrl = http://localhost:5000
+@tokenProveedor1 = {{signinProveedor1.response.body.token}}
+@tokenProveedor2 = {{signinProveedor2.response.body.token}}
+@tokenOperador = {{signinOperador.response.body.token}}
+
+
+### Ingreso como proveedor S-001 -> 200 { "token": "..." }
+# @name signinProveedor1
+POST {{baseUrl}}/signin
+Content-Type: application/json
+
+{
+    "username": "proveedor1@demo.test"
+}
+
+
+### Ingreso como proveedor S-002 -> 200 { "token": "..." }
+# @name signinProveedor2
+POST {{baseUrl}}/signin
+Content-Type: application/json
+
+{
+    "username": "proveedor2@demo.test"
+}
+
+
+### Ingreso como operador -> 200 { "token": "..." }
+# @name signinOperador
+POST {{baseUrl}}/signin
+Content-Type: application/json
+
+{
+    "username": "operador@demo.test"
+}
+
+
+### Usuario inexistente -> 401 { "code": "InvalidCredentials", "message": "Credenciales invalidas" }
+POST {{baseUrl}}/signin
+Content-Type: application/json
+
+{
+    "username": "nadie@demo.test"
+}
+
+
+### Usuario en blanco -> 401 InvalidCredentials
+POST {{baseUrl}}/signin
+Content-Type: application/json
+
+{
+    "username": ""
+}
+
+
+### Sin cuerpo -> 401 InvalidCredentials
+POST {{baseUrl}}/signin

@@ -47,4 +47,28 @@ public class SignInEndpointTests(ProntoPagoWebApplicationFactory factory) : Base
         Assert.Equal("InvalidCredentials", result.Code);
         Assert.Equal("Credenciales invalidas", result.Message);
     }
+
+    [Theory]
+    [InlineData("""{ "username": "" }""")]
+    [InlineData("""{ "username": "   " }""")]
+    [InlineData("""{}""")]
+    [InlineData("")]
+    [InlineData("no es json")]
+    public async Task SignIn_WithBlankOrMissingBody_ReturnsUnauthorized(string body)
+    {
+        var response = await Client.PostAsync("/signin",
+            new StringContent(body, System.Text.Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+
+        var result = await response.Content.ReadFromJsonAsync<ErrorResponse>();
+        Assert.NotNull(result);
+        Assert.Equal("InvalidCredentials", result.Code);
+    }
+
+    [Fact]
+    public async Task SignIn_WithoutContentType_ReturnsUnauthorized()
+    {
+        var response = await Client.PostAsync("/signin", content: null);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
 }
