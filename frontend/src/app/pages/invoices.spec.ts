@@ -220,3 +220,88 @@ describe('Invoices: cotizar (RF-F3)', () => {
     );
   });
 });
+
+describe('Invoices: razones de no elegibilidad', () => {
+  let fixture: ComponentFixture<Invoices>;
+  let http: HttpTestingController;
+  let el: HTMLElement;
+
+  async function render(): Promise<void> {
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+  }
+
+  const reasonsButtons = () =>
+    Array.from(el.querySelectorAll<HTMLButtonElement>('td.col-actions button'));
+
+  beforeEach(async () => {
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    };
+    HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+      this.removeAttribute('open');
+      this.dispatchEvent(new Event('close'));
+    };
+
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    });
+    http = TestBed.inject(HttpTestingController);
+    fixture = TestBed.createComponent(Invoices);
+    el = fixture.nativeElement;
+    fixture.detectChanges();
+    const twoReasons: InvoiceItem = {
+      ...invoice(4, 'INV-010', false),
+      ineligibilityReasons: [
+        { code: 'TERM_TOO_SHORT', message: 'Plazo corto.' },
+        { code: 'NOT_AVAILABLE', message: 'La factura no esta disponible.' },
+      ],
+    };
+    http.expectOne('/invoices').flush({
+      valueDate: '2026-03-02',
+      items: [invoice(1, 'INV-001'), invoice(3, 'INV-009', false), twoReasons],
+    });
+    await render();
+  });
+
+  afterEach(() => http.verify());
+
+  it('pone el boton solo en las facturas no elegibles, con tooltip asociado', () => {
+    const buttons = reasonsButtons();
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0].getAttribute('aria-label')).toContain('INV-009');
+
+    const tip = el.querySelector(`#${buttons[0].getAttribute('aria-describedby')}`)!;
+    expect(tip.getAttribute('role')).toBe('tooltip');
+    expect(tip.textContent?.trim()).toBe('Tiene 1 razón por la que no es elegible');
+    const tip2 = el.querySelector(`#${buttons[1].getAttribute('aria-describedby')}`)!;
+    expect(tip2.textContent?.trim()).toBe('Tiene 2 razones por las que no es elegible');
+  });
+
+  it('muestra todas las razones en un dialogo y devuelve el foco al boton al cerrar', async () => {
+    const trigger = reasonsButtons()[1];
+    trigger.focus();
+    trigger.click();
+    await render();
+
+    const dialog = el.querySelector('dialog')!;
+    expect(dialog.open).toBe(true);
+    expect(dialog.textContent).toContain('INV-010');
+    const items = Array.from(dialog.querySelectorAll('li')).map((li) => li.textContent?.trim());
+    expect(items).toEqual(['Plazo corto.', 'La factura no esta disponible.']);
+
+    dialog.querySelector<HTMLButtonElement>('.dialog__footer button')!.click();
+    await render();
+    await Promise.resolve();
+    expect(el.querySelector('dialog')).toBeNull();
+    expect(document.activeElement).toBe(reasonsButtons()[1]);
+  });
+
+  it('oculta el tooltip con Esc', async () => {
+    const button = reasonsButtons()[0];
+    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await render();
+    expect(button.parentElement!.classList).toContain('tooltip-host--dismissed');
+  });
+});

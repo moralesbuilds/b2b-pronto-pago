@@ -3,14 +3,16 @@ import { HttpClient } from '@angular/common/http';
 import { Component, ElementRef, computed, inject, signal, viewChild } from '@angular/core';
 import { InvoiceItem, InvoiceListResponse, backendMessage } from '../core/api';
 import { QuoteDialog } from './quote-dialog';
+import { ReasonsDialog } from './reasons-dialog';
 
 /**
  * RF-F2: facturas del proveedor con seleccion de las elegibles (la elegibilidad la decide el backend).
  * RF-F3: las seleccionadas se cotizan desde el boton "Cotizar".
+ * Las no elegibles tienen un boton que abre las razones que manda el backend.
  */
 @Component({
   selector: 'app-invoices',
-  imports: [DecimalPipe, QuoteDialog],
+  imports: [DecimalPipe, QuoteDialog, ReasonsDialog],
   template: `
     <h1 #heading tabindex="-1">Facturas</h1>
 
@@ -27,19 +29,19 @@ import { QuoteDialog } from './quote-dialog';
       <p class="muted">No tiene facturas registradas.</p>
     } @else {
       <div class="table-toolbar">
+        <p id="selection-summary" class="selection-summary">
+          {{ selectedCount() }} de {{ eligibleCount() }} facturas elegibles seleccionadas
+        </p>
         <button
           #quoteButton
           type="button"
-          class="btn btn--primary"
+          class="btn btn--primary table-toolbar__action"
           [disabled]="selectedCount() === 0"
           aria-describedby="selection-summary"
           (click)="openQuote()"
         >
           Cotizar
         </button>
-        <p id="selection-summary" class="selection-summary">
-          {{ selectedCount() }} de {{ eligibleCount() }} facturas elegibles seleccionadas
-        </p>
       </div>
 
       <div class="table-wrap">
@@ -65,6 +67,7 @@ import { QuoteDialog } from './quote-dialog';
               <th scope="col">Vencimiento</th>
               <th scope="col">Estado</th>
               <th scope="col" class="num">Plazo (días)</th>
+              <th scope="col" class="col-actions"><span class="visually-hidden">Acciones</span></th>
             </tr>
           </thead>
           <tbody>
@@ -95,9 +98,57 @@ import { QuoteDialog } from './quote-dialog';
                 <td class="num" data-label="Valor (USD)">{{ item.amount | number: '1.2-2' }}</td>
                 <td data-label="Vencimiento">{{ item.dueDate }}</td>
                 <td data-label="Estado">
-                  <span class="badge" [title]="reasons(item)">{{ item.status }}</span>
+                  <span class="badge">{{ item.status }}</span>
                 </td>
                 <td class="num" data-label="Plazo">{{ item.termDays }}</td>
+                <td class="col-actions" [class.col-actions--empty]="item.eligible">
+                  @if (!item.eligible) {
+                    <span
+                      class="tooltip-host"
+                      [class.tooltip-host--dismissed]="dismissedTip() === item.id"
+                      (mouseleave)="dismissedTip.set(null)"
+                    >
+                      <button
+                        type="button"
+                        class="btn btn--icon"
+                        [attr.aria-label]="
+                          'Ver razones de no elegibilidad de la factura ' + item.invoice
+                        "
+                        [attr.aria-describedby]="'inv-tip-' + item.id"
+                        (click)="openReasons(item, $event)"
+                        (keydown.escape)="dismissedTip.set(item.id)"
+                        (blur)="dismissedTip.set(null)"
+                      >
+                        <svg
+                          viewBox="0 0 24 24"
+                          width="20"
+                          height="20"
+                          aria-hidden="true"
+                          focusable="false"
+                        >
+                          <circle
+                            cx="12"
+                            cy="12"
+                            r="10"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                          />
+                          <path
+                            d="M12 11v6"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                          />
+                          <circle cx="12" cy="7.5" r="1.25" fill="currentColor" />
+                        </svg>
+                      </button>
+                      <span [id]="'inv-tip-' + item.id" role="tooltip" class="tooltip">
+                        {{ reasonsHint(item) }}
+                      </span>
+                    </span>
+                  }
+                </td>
               </tr>
             }
           </tbody>
@@ -107,6 +158,10 @@ import { QuoteDialog } from './quote-dialog';
 
     @if (quoteOpen()) {
       <app-quote-dialog [invoices]="quoteInvoices()" (quoted)="refresh()" (closed)="closeQuote()" />
+    }
+
+    @if (reasonsInvoice(); as invoice) {
+      <app-reasons-dialog [invoice]="invoice" (closed)="closeReasons()" />
     }
   `,
 })
@@ -120,6 +175,11 @@ export class Invoices {
   protected readonly quoteOpen = signal(false);
   /** Facturas del modal, fijadas al abrirlo para que refrescar la tabla no cambie lo que se cotiza. */
   protected readonly quoteInvoices = signal<InvoiceItem[]>([]);
+  /** Factura cuyas razones de no elegibilidad se muestran en el dialogo. */
+  protected readonly reasonsInvoice = signal<InvoiceItem | null>(null);
+  /** Tooltip ocultado con Esc (WCAG 1.4.13) hasta que el boton pierda el foco o el puntero salga. */
+  protected readonly dismissedTip = signal<number | null>(null);
+  private reasonsTrigger: HTMLElement | null = null;
 
   private readonly heading = viewChild.required<ElementRef<HTMLElement>>('heading');
   private readonly quoteButton = viewChild<ElementRef<HTMLButtonElement>>('quoteButton');
@@ -204,6 +264,29 @@ export class Invoices {
       if (button && !button.disabled) button.focus();
       else this.heading().nativeElement.focus();
     });
+  }
+
+  protected openReasons(item: InvoiceItem, event: Event): void {
+    this.reasonsTrigger = event.currentTarget as HTMLElement;
+    this.reasonsInvoice.set(item);
+  }
+
+  protected closeReasons(): void {
+    this.reasonsInvoice.set(null);
+    // Si la tabla se refresco mientras estaba abierto, el boton ya no existe: el foco va al titulo.
+    const trigger = this.reasonsTrigger;
+    this.reasonsTrigger = null;
+    queueMicrotask(() => {
+      if (trigger?.isConnected) trigger.focus();
+      else this.heading().nativeElement.focus();
+    });
+  }
+
+  protected reasonsHint(item: InvoiceItem): string {
+    const n = item.ineligibilityReasons.length;
+    return n === 1
+      ? 'Tiene 1 razón por la que no es elegible'
+      : `Tiene ${n} razones por las que no es elegible`;
   }
 
   protected reasons(item: InvoiceItem): string {

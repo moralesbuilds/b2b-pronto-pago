@@ -400,7 +400,22 @@ Decisiones mias:
 **Decisión:** Se acepto con correcciones que rompian la funcionalidad. \
 **Verificación:** Revision de codigo, prueba manual desde el navegador, debugguear desde el backend, ejecucion de pruebas automaticas.
 
-### 10. [Titulo corto] · [Fecha y hora en orden cronologico]
+### 10. Mejoras de la pagina de facturas · 2026-12-23 03:15 PM
+**Herramienta:** Claude Code Opus 5.6 \
+**Prompt:**
+```text
+Realizar varios ajustes a la pagina en la ruta /facturas
+Decisiones mias:
+- mover el boton "Cotiza" al lado derecho de la pantalla.
+- Agregar un boton de accion en cada factura que no es elegible que al darle click muestre todas las razones por la cual no es elegible.
+- El boton debe tener un tooltip que indique que tiene razones por la que no es elegible.
+```
+**Objetivo y contexto:** Mejorar el diseño de la UI y dar acceso a la informacion que manda el backend. Solo son decisiones propias para mejoras de lo que ya existe. \
+**Resultado:** El agente devolvio los ajustes para ver las razones por la cual una factura no era elegible junto con la columna de acciones, la accion en particular y el tooltip, y movio el boton de Cotizar a la izquierda \
+**Decisión:** Se acepto sin modificaciones. \
+**Verificación:** Prueba manual de la interfaz, ejecucion de pruebas automaticas.
+
+### 11. [Titulo corto] · [Fecha y hora en orden cronologico]
 **Herramienta:** Claude Code Opus 5.6 \
 **Prompt:**
 ```text
