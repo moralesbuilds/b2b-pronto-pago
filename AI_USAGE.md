@@ -362,7 +362,45 @@ Decisiones mias:
 **Decisión:** Se acepto los cambios despues de verificar con ajustes menores. \
 **Verificación:** Ejecucion de pruebas, ejecucion manual de los endpoints y revision de codigo.
 
-### 9. [Titulo corto] · [Fecha y hora en orden cronologico]
+### 9. Solicitar cotizacion con desglose · 2026-12-23 02:30 PM
+**Herramienta:** Claude Code Opus 5.6 \
+**Prompt:**
+```text
+Implementar en la ruta /facturas del frontend un boton para cotizar.
+
+Requerimientos:
+- RF-F3: Simulación con el desglose que entrega el backend y la vigencia restante.
+
+Reglas de negocio:
+- RN-01: Solo USD, 2 decimales. Los totales suman valores ya redondeados.
+- RN-02: Fecha valor: hoy si es día hábil; si no, el siguiente día hábil.
+- RN-07: Neto = valor − descuento − comisión. Es lo que se paga al proveedor.
+- RN-09: De 1 a 50 facturas, sin repetidas. Es todo o nada: si una falla, se rechaza
+  todo y se explica el motivo de cada factura.
+- RN-10: Simular no reserva nada. La cotización se guarda y vence a los 15 minutos o al
+  cambiar el día hábil.
+- RN-18: Toda escritura exige la cabecera Idempotency-Key.
+- RN-19: El cliente envía solo identificadores de facturas, nunca montos, tasas ni estados.
+
+Requerimientos de la interfaz:
+- El frontend muestra lo que calcula el backend y no recalcula dinero.
+- Estados de carga y de error claros, formato de moneda, vista móvil y de escritorio.
+- Accesibilidad: etiquetas, teclado, foco visible, contraste y aria-live.
+
+Decisiones mias:
+- Crear un boton en el encabezado en el lado izquierdo de la tabla /facturas
+- Estara habilidado cuando se selecciona al menos una factura elegible
+- Cuando se hace click muestra un modal con la lista de facturas seleccionas y dos botones, uno para mandar a hacer la cotizacion y el otro para cancelar la operacion.
+- Usar el modal para mostrar otros tipos de errores si la llamada en si falla.
+- Cuando se manda la cotizacion se ejecuta el endpoint POST /quote_invoices, y al recibir la respuesta del backend el modal debe actualizarse para mostrar todos los detalles de la cotizacion incluyendo todos los errores de cada factura si los tiene.
+- Actualizar la tabla automaticamente despues de un llamado exitoso.
+```
+**Objetivo y contexto:** Implementar el boton que permite a los operadores realizar cotizaciones. El contexto incluye las reglas de negocio, requerimientos y decisiones mias de como tiene que implementar esos requerimientos. \
+**Resultado:** Primero genero unas correcciones menores en el backend para incluir el campo QuotedAt en la respuesta del backend POST /qoute_invoices, ya luego genero el codigo de la UI como lo solicite pero cometio un error al no actualizar el archivo @frontend/proxy.conf.json por lo que el llamada para realizar las cotizaciones estaba roto al primer momento de probarlo. Ya despues de corregir ese detalle las interacciones funcionan como se espera. \
+**Decisión:** Se acepto con correcciones que rompian la funcionalidad. \
+**Verificación:** Revision de codigo, prueba manual desde el navegador, debugguear desde el backend, ejecucion de pruebas automaticas.
+
+### 10. [Titulo corto] · [Fecha y hora en orden cronologico]
 **Herramienta:** Claude Code Opus 5.6 \
 **Prompt:**
 ```text

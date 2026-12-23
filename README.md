@@ -180,7 +180,7 @@ Content-Type: application/json
 { "invoices": ["INV-002", "INV-003"] }
 ```
 
-Si todas las facturas son válidas responde `201` con el detalle por factura, los totales, la fecha valor y la vigencia. `annualRate` es una fracción (`0.09` = 9,00 %):
+Si todas las facturas son válidas responde `201` con el detalle por factura, los totales, la fecha valor y la vigencia. `annualRate` es una fracción (`0.09` = 9,00 %). `quotedAt` y `expiresAt` están en hora del negocio: su diferencia es la vigencia de la cotización, que el cliente puede mostrar sin comparar con su propio reloj:
 
 ```json
 {
@@ -194,7 +194,8 @@ Si todas las facturas son válidas responde `201` con el detalle por factura, lo
   "negotiationId": 1,
   "valueDate": "2026-03-02",
   "expiresAt": "2026-03-02T10:15:00-05:00",
-  "totals": { "amount": 3506.50, "discount": 26.30, "commission": 17.53, "net": 3462.67 }
+  "totals": { "amount": 3506.50, "discount": 26.30, "commission": 17.53, "net": 3462.67 },
+  "quotedAt": "2026-03-02T10:00:00-05:00"
 }
 ```
 
@@ -302,11 +303,15 @@ Lo que el enunciado no define y yo decidi:
 | RN-10 (cotización vencida) | Aún no hay un proceso que pase las cotizaciones vencidas a `EXPIRED`. | Una cotización `QUOTED` con `ExpiresAt` pasado deja de retener sus facturas: se pueden volver a cotizar y `GET /invoices` las muestra elegibles. |
 | RN-08 (cotizaciones paralelas) | No se define qué pasa si dos cotizaciones piden la misma factura a la vez. | `QuoteService` bloquea las facturas del lote (`SELECT ... FOR UPDATE`) hasta confirmar: la segunda cotización espera y luego falla con `IN_ACTIVE_NEGOTIATION`. |
 | RN-20 (correlación) | No se define de dónde sale el identificador de correlación. | Es el trace id W3C de la solicitud HTTP (respeta la cabecera `traceparent` si el cliente la envía). La creación de la cotización se registra como un cambio de estado sin estado anterior (`FromStatus` nulo) hacia `QUOTED`. |
+| RF-F3 (vigencia restante) | No se define con qué reloj la calcula el frontend; el reloj del negocio puede no coincidir con el del navegador. | El backend devuelve `quotedAt` junto a `expiresAt`. El frontend toma su diferencia como vigencia y le resta el tiempo transcurrido desde que recibió la respuesta. |
+| RF-F3 / RN-18 (clave en el frontend) | No se define cuándo el cliente genera una clave nueva. | El modal de cotización genera una clave al abrirse y otra para cada reintento después de un error con respuesta. Solo reusa la clave si el intento anterior no obtuvo respuesta (error de red), porque no se sabe si el backend lo procesó. |
 | Reloj del negocio | "La hora debe poder fijarse por configuración" no dice si el reloj queda detenido. | `Business__StartTime` fija la hora inicial y el reloj avanza desde ahí en tiempo real, para que las cotizaciones puedan vencer (ES-12). Los tokens JWT usan la hora real, no la del negocio. |
 
 ## Limitaciones
  
 - RN-18: la idempotencia compara método y ruta, no el cuerpo. Repetir una clave en el mismo endpoint con otro cuerpo devuelve la respuesta original en lugar de un error (por ejemplo, `POST /quote_invoices` con otras facturas y la misma clave devuelve la cotización anterior). Cumplirlo por completo requiere guardar un hash del cuerpo en `IdempotencyRecords`.
+- RF-F3: si el backend repite una cotización por idempotencia, devuelve el `quotedAt` original y el frontend cuenta la vigencia desde que recibe la repetición; puede mostrar hasta el tiempo transcurrido entre ambas solicitudes de más.
+- RF-F3: el frontend no limita el lote a 50 facturas; si se seleccionan más, el modal muestra el error `InvalidBatchSize` del backend.
 - Un registro de idempotencia vencido solo se borra cuando alguien vuelve a usar su clave; los que nunca se repiten quedan en la tabla, que crece con cada escritura.
 - RN-20: `NegotiationEvents` solo recibe inserciones desde el código, pero la base todavía no impide `UPDATE` ni `DELETE` sobre la tabla.
 - El worker de desembolsos y el API estan agrupados en un solo backend; no requiere otro comando de inicio ni un servicio de mensajeria pero si el backend falla, ambos componentes estaran fuera de servicio.
