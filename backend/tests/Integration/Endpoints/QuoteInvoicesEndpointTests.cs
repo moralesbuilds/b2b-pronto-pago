@@ -23,7 +23,7 @@ public class QuoteInvoicesEndpointTests(ProntoPagoWebApplicationFactory factory)
     private record Item(string Invoice, decimal? Amount, DateOnly? DueDate, int? TermDays, decimal? AnnualRate,
         decimal? Discount, decimal? Commission, decimal? Net, List<Reason>? Errors);
     private record QuoteResponse(string Result, List<Item> Invoices, long? NegotiationId, DateOnly? ValueDate,
-        DateTimeOffset? ExpiresAt, Totals? Totals);
+        DateTimeOffset? ExpiresAt, Totals? Totals, DateTimeOffset? QuotedAt);
 
     private static readonly DateTimeOffset BusinessStart = new(2026, 3, 2, 10, 0, 0, TimeSpan.FromHours(-5));
 
@@ -75,6 +75,10 @@ public class QuoteInvoicesEndpointTests(ProntoPagoWebApplicationFactory factory)
         Assert.NotNull(quote.ExpiresAt);
         Assert.Equal(TimeSpan.FromHours(-5), quote.ExpiresAt.Value.Offset);
         Assert.InRange(quote.ExpiresAt.Value, BusinessStart.AddMinutes(15), BusinessStart.AddMinutes(20));
+        // La hora de la cotizacion viene en hora del negocio para que el cliente calcule la vigencia restante.
+        Assert.NotNull(quote.QuotedAt);
+        Assert.Equal(TimeSpan.FromHours(-5), quote.QuotedAt.Value.Offset);
+        Assert.Equal(Negotiation.QuoteValidity, quote.ExpiresAt.Value - quote.QuotedAt.Value);
 
         using var scope = Factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -125,6 +129,7 @@ public class QuoteInvoicesEndpointTests(ProntoPagoWebApplicationFactory factory)
         Assert.Null(quote.NegotiationId);
         Assert.Null(quote.Totals);
         Assert.Null(quote.ExpiresAt);
+        Assert.Null(quote.QuotedAt);
         Assert.Collection(quote.Invoices,
             i =>
             {

@@ -137,7 +137,7 @@ public class QuoteService(AppDbContext db, IBusinessClock clock, BusinessCalenda
         await db.SaveChangesAsync(ct);
 
         return new IdempotentResult(StatusCodes.Status201Created,
-            new QuoteInvoicesResponse(QuoteResult.Ok, items, negotiation.Id, valueDate, expiresAt, totals));
+            new QuoteInvoicesResponse(QuoteResult.Ok, items, negotiation.Id, valueDate, expiresAt, totals, now));
     }
 
     /// <summary>

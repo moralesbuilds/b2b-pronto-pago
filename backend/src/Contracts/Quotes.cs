@@ -16,7 +16,7 @@ public static class QuoteResult
 
 /// <summary>
 /// RF-02: resultado de cotizar un lote. Con <c>result = "ok"</c> trae la negociacion creada, la fecha valor,
-/// la vigencia y los totales; con <c>"failed"</c> solo el detalle por factura (RN-09: no se guarda nada).
+/// la hora de la cotizacion y su vencimiento (hora del negocio) y los totales; con <c>"failed"</c> solo el detalle por factura (RN-09: no se guarda nada).
 /// </summary>
 public record QuoteInvoicesResponse(
     string Result,
@@ -24,7 +24,10 @@ public record QuoteInvoicesResponse(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? NegotiationId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateOnly? ValueDate = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ExpiresAt = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] QuoteTotals? Totals = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] QuoteTotals? Totals = null,
+    // Con ExpiresAt, permite al cliente calcular la vigencia restante sin comparar con su propio reloj
+    // (el reloj del negocio puede no ser la hora real; ver Business__StartTime).
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? QuotedAt = null);
 
 public record QuoteTotals(decimal Amount, decimal Discount, decimal Commission, decimal Net);
 
