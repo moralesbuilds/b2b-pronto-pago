@@ -19,9 +19,6 @@ namespace ProntoPago.Backend.Data.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            if (Users.Length == 0)
-                return;
-
             migrationBuilder.InsertData(table: "Users", columns: Columns, values: Users);
         }
 
