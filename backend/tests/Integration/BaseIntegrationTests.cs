@@ -1,5 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
-using ProntoPago.Backend.Data;
 
 namespace ProntoPago.Backend.Tests.Integration;
 
