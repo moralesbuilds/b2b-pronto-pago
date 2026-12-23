@@ -141,7 +141,33 @@ OcurredAt: TIMESTAMPTZ NOT NULL DEFAULT
 **Decisión:** Se acepta el archivo @backend/src/Data/Migrations/20261223045827_CreateNegotiationsSchema.cs y todos los archivos nuevos en @backend/src/Entities, el contenido de @backend/src/Data/Migrations/20261223045828_SeedPayersAndInvoices.cs se reescribira manualmente para cumplir lo que se esperaba.  \
 **Verificación:** Lectura del codigo, ejecicion manual del backend y verificacion del esquema de la base de datos usando Dbeaver.
 
-### 4. [Titulo corto] · [Fecha y hora en orden cronologico]
+### 5. Estados de la negociaciones · 2026-12-23 07:52 AM
+**Herramienta:** Claude Code Opus 5.6 \
+**Prompt:**
+```text
+Asegurar que la entidad @backend/src/Entities/Negotiation.cs solo pueda realizar transiciones de estados permitidas
+Reglas de negocio (Requerimientos):
+- RN-13: Solo se permiten las transiciones de la tabla. Las demás se rechazan sin cambiar nada.
+| Desde | Hacia | Actor |
+|---|---|---|
+| QUOTED | CONFIRMED | Proveedor |
+| QUOTED | EXPIRED | Sistema |
+| CONFIRMED | DISBURSING | Sistema |
+| CONFIRMED | CANCELLED | Proveedor |
+| DISBURSING | DISBURSED | Sistema (tesorería confirma) |
+| DISBURSING | DISBURSEMENT_FAILED | Sistema (reintentos agotados o rechazo definitivo) |
+| DISBURSEMENT_FAILED | DISBURSING | Operador reintenta |
+| DISBURSEMENT_FAILED | CLOSED | Operador cierra |
+Decisiones mias:
+- Implementar primero las pruebas unitarias que confirmen que una negociacion solo puede transicionar desde hasta los estados permitidos, verificar que todas las demas combinaciones de transicion no son permitidas (incluyendo el actor) y luego esperar por aprobacion o retroalimentacion en @backend/tests/Unit/Entities/NegotiationsTests.cs.
+- Usar patron de diseño de maquina de estado (State machine) para asegurar que una negociacion no pueda terminar con un estado invalido y que la logica este centralizada de lo contrario lanzar una excepcion.
+```
+**Objetivo y contexto:** Se quiere implementar la logica de negocio en el objeto de dominio para que la logica pueda estar centralizada y no esparcida a traves de la base de codigo. Se proveeyo la tabla con todas las transiciones validas de la documentacion de la prueba tecnica. \
+**Resultado:** El agente genero primero las pruebas unitarias y se detuvo como le pedi para revisar las pruebas y asegurar de que cubern los casos, luego tambien me dio 2 sugerencias que no estaban en mi prompt original 1. Cambiar el setter de Negotiation.Status a private y 2. Que el metodo que transiciona cambios de estados genere un NegotiationEvent lo cual ira de la mano con RF-F5 cuando ya se implemente. Ya despues de aprobar los cambios genero el codigo de la maquina de estado para asegurar que solo hay una sola fuente de verdad para dichas transiciones. \
+**Decisión:** Se aceptaron los cambios y las sugerencias realizadas. \
+**Verificación:** Lectura del codigo y ejecucion de las pruebas antes y despues.
+
+### 5. [Titulo corto] · [Fecha y hora en orden cronologico]
 **Herramienta:** Claude Code Opus 5.6 \
 **Prompt:**
 ```text
