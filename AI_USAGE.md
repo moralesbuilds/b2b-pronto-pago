@@ -441,7 +441,36 @@ Decisiones mias:
 **Decisión:** Se acepto la logica del nuevo endpoint y se modifico las nuevas pruebas de integracion hasta que funcionaran y verificar que si prueban el endpoint correctamente. \
 **Verificación:** Ejecucion de pruebas automaticas, llamado directo del endpoint, lectura del codigo.
 
-### 12. [Titulo corto] · [Fecha y hora en orden cronologico]
+### 12. Detalles de negociacion con linea de tiempo · 2026-12-23 05:40 PM
+**Herramienta:** Claude Code Opus 5.6 \
+**Prompt:**
+```text
+Crear un nuevo endpoint GET /negotiations/{negotiationId:long} que devuelve el detalle completo de una negociacion con linea de tiempo de estados.
+
+Requerimientos:
+- RF-04: Consultar una negociación con su línea de tiempo de estados.
+
+Reglas de negocio:
+- RN-19: JWT obligatorio. Un proveedor solo ve lo suyo. El backend decide la autorización.
+- RN-20: Cada cambio de estado deja un registro que no se edita ni se borra: quién,
+  cuándo, de qué a qué estado y un identificador de correlación.
+- RN-17: Si tesorería no responde, el resultado es desconocido. Antes de reintentar hay
+  que averiguar el estado real.
+
+Decisiones mias:
+- Una negociación ajena y una inexistente devuelven el mismo 404.
+- Un proveedor solo puede acceder a las negociaciones creadas por el mismo.
+- Un operador puede consultar cualquier negociacion.
+- Supuesto: No se especifica en que ordern se muestra los eventos de la negociacion asi que ordena por la columna Id descendientemente para mostrar los eventos mas recientes primero.
+- Los montos y tasas son los guardados al cotizar; no se recalculan.
+- Es un endpoint GET: no requiere Idempotency-Key.
+```
+**Objetivo y contexto:** Se quiere implementar el endpoint que permite a los usuarios ver los detalles de las negociaciones que pueden acceder con linea de tiempo de los eventos. Se da contexto de que requerimiento esta atendiendo, las reglas de negocio asociadas y las decisiones para el nuevo endpoint. \
+**Resultado:** El agente implemento el nuevo endpoint, junto con la linea de tiempo de los eventos, tambien agrego las facturas asociadas a la negociacion. Agrego las pruebas de integracion del endpoint asegurandose de cubrir casos definidos por las decisiones mias. \
+**Decisión:** Se acepto los cambios tal como estan, solo se hicieron cambios menores sin afectar la semantica. \
+**Verificación:** Ejecucion de pruebas automaticas, Ejecucion manual del endpoint y lectura del codigo.
+
+### 13. [Titulo corto] · [Fecha y hora en orden cronologico]
 **Herramienta:** Claude Code Opus 5.6 \
 **Prompt:**
 ```text

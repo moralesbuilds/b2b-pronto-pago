@@ -264,6 +264,44 @@ Una cotización `QUOTED` cuya vigencia ya pasó se muestra como `EXPIRED` (RN-10
 
 Otras respuestas: `400` `InvalidPagination` (`page` o `pageSize` fuera de rango o no enteros), `401` sin token y `403` `UnauthorizedUser` con un token de operador.
 
+## Detalle de una negociación (RF-04)
+
+`GET /negotiations/{id}` devuelve una negociación con sus facturas y su línea de tiempo de estados (RN-20). Un operador puede consultar cualquier negociación; un proveedor solo las suyas (RN-19). Es una lectura: no requiere `Idempotency-Key`.
+
+```http
+GET /negotiations/1
+Authorization: Bearer <token>
+```
+
+```json
+{
+  "id": 1,
+  "status": "CONFIRMED",
+  "payer": "P-001",
+  "valueDate": "2026-03-02",
+  "totalAmount": 3000.00,
+  "totalDiscount": 53.75,
+  "totalCommission": 15.00,
+  "totalNet": 2931.25,
+  "quotedAt": "2026-03-02T09:59:00-05:00",
+  "expiresAt": "2026-03-02T10:14:00-05:00",
+  "invoices": [
+    { "invoice": "F-00001", "amount": 1000.00, "dueDate": "2026-04-01", "termDays": 30, "annualRate": 0.125000,
+      "discount": 10.42, "commission": 5.00, "net": 984.58 }
+  ],
+  "events": [
+    { "id": 2, "eventType": "STATUS_CHANGED", "fromStatus": "QUOTED", "toStatus": "CONFIRMED", "actor": "SUPPLIER",
+      "occurredAt": "2026-03-02T09:59:30-05:00", "correlationId": "4bf92f3577b34da6a3ce929d0e0e4736" },
+    { "id": 1, "eventType": "STATUS_CHANGED", "fromStatus": null, "toStatus": "QUOTED", "actor": "SUPPLIER",
+      "occurredAt": "2026-03-02T09:59:00-05:00", "correlationId": "0af7651916cd43dd8448eb211c80319c" }
+  ]
+}
+```
+
+Montos y tasas son los guardados al cotizar; no se recalculan. `status` sigue el mismo criterio que la lista (una cotización vencida se muestra `EXPIRED`). `events` va del más reciente al más antiguo; un evento `PAYMENT_RESULT_UNKNOWN` indica que tesorería no respondió y el resultado del pago es desconocido (RN-17). Las horas van en hora del negocio.
+
+Otras respuestas: `404` `NegotiationNotFound` si la negociación no existe o es de otro proveedor (misma respuesta en ambos casos), `401` sin token y `403` `UnauthorizedUser` si el usuario no es operador ni un proveedor válido.
+
 ## Ejemplo de uso
 
 1. [TODO: Paso y solicitud]
@@ -344,6 +382,8 @@ Lo que el enunciado no define y yo decidi:
 | RN-10 (estado en la lista) | No hay un proceso que pase las cotizaciones vencidas a `EXPIRED`, pero el proveedor debe verlas vencidas. | `GET /negotiations` muestra `EXPIRED` cuando una negociación sigue en `QUOTED` y su `expiresAt` ya pasó (`Negotiation.DisplayStatusAt`), con el mismo criterio que la retención de facturas. El estado guardado no cambia. |
 | RF-05 (paginación) | No se definen parámetros, tamaño de página ni orden. | `page` desde 1 y `pageSize` de 1 a 100 (20 por defecto); un valor fuera de rango o que no es entero responde 400 `InvalidPagination` en lugar de ajustarse en silencio. Orden: `quotedAt` descendente y luego `id` descendente. La respuesta incluye `totalItems` y `totalPages`. |
 | RF-05 (operadores) | No se define si el operador puede ver las negociaciones. | `GET /negotiations` es solo para proveedores; un operador recibe 403 `UnauthorizedUser`. |
+| RF-04 (acceso) | No se define quién puede consultar el detalle ni qué responder con una negociación ajena. | Un operador consulta cualquier negociación; un proveedor solo las que creó. Una negociación ajena y una inexistente responden el mismo 404 `NegotiationNotFound`, para no revelar que existe. |
+| RF-04 (orden de la línea de tiempo) | No se define en qué orden se muestran los eventos. | Del más reciente al más antiguo, por `Id` descendente. |
 | RN-08 (cotizaciones paralelas) | No se define qué pasa si dos cotizaciones piden la misma factura a la vez. | `QuoteService` bloquea las facturas del lote (`SELECT ... FOR UPDATE`) hasta confirmar: la segunda cotización espera y luego falla con `IN_ACTIVE_NEGOTIATION`. |
 | RN-20 (correlación) | No se define de dónde sale el identificador de correlación. | Es el trace id W3C de la solicitud HTTP (respeta la cabecera `traceparent` si el cliente la envía). La creación de la cotización se registra como un cambio de estado sin estado anterior (`FromStatus` nulo) hacia `QUOTED`. |
 | RF-F3 (vigencia restante) | No se define con qué reloj la calcula el frontend; el reloj del negocio puede no coincidir con el del navegador. | El backend devuelve `quotedAt` junto a `expiresAt`. El frontend toma su diferencia como vigencia y le resta el tiempo transcurrido desde que recibió la respuesta. |

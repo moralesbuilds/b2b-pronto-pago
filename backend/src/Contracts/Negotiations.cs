@@ -24,3 +24,48 @@ public record NegotiationItem(
     decimal TotalNet,
     DateTimeOffset QuotedAt,
     DateTimeOffset ExpiresAt);
+
+/// <summary>
+/// RF-04: detalle de una negociacion con sus facturas y su linea de tiempo. Montos y tasas son los guardados al
+/// cotizar (no se recalculan). <c>Status</c> sigue el mismo criterio que <see cref="NegotiationItem"/> (RN-10).
+/// Las horas van en hora del negocio.
+/// </summary>
+public record NegotiationDetailResponse(
+    long Id,
+    string Status,
+    string Payer,
+    DateOnly ValueDate,
+    decimal TotalAmount,
+    decimal TotalDiscount,
+    decimal TotalCommission,
+    decimal TotalNet,
+    DateTimeOffset QuotedAt,
+    DateTimeOffset ExpiresAt,
+    IReadOnlyList<NegotiationInvoiceDetail> Invoices,
+    IReadOnlyList<NegotiationEventDetail> Events);
+
+/// <summary>
+/// Una factura de la negociacion con el calculo guardado al cotizar. <c>AnnualRate</c> es una fraccion (0.125 = 12,5 %).
+/// </summary>
+public record NegotiationInvoiceDetail(
+    string Invoice,
+    decimal Amount,
+    DateOnly DueDate,
+    int TermDays,
+    decimal AnnualRate,
+    decimal Discount,
+    decimal Commission,
+    decimal Net);
+
+/// <summary>
+/// RN-20: un registro de la bitacora. <c>FromStatus</c> es nulo en la creacion de la negociacion. Un evento
+/// PAYMENT_RESULT_UNKNOWN indica que tesoreria no respondio y el resultado del pago es desconocido (RN-17).
+/// </summary>
+public record NegotiationEventDetail(
+    long Id,
+    string EventType,
+    string? FromStatus,
+    string ToStatus,
+    string Actor,
+    DateTimeOffset OccurredAt,
+    string CorrelationId);

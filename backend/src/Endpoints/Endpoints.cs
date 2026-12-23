@@ -33,6 +33,10 @@ public static class Endpoints
 
         // RF-05: negociaciones del proveedor autenticado, paginadas.
         app.MapGet("/negotiations", ListNegotiationsAsync).WithName("ListNegotiations").RequireAuthorization();
+
+        // RF-04: detalle de una negociacion con su linea de tiempo de estados (RN-20).
+        app.MapGet("/negotiations/{negotiationId:long}", GetNegotiationAsync).WithName("GetNegotiation")
+            .RequireAuthorization();
     }
 
     public const int DefaultPageSize = 20;
@@ -219,6 +223,60 @@ public static class Endpoints
     }
 
     /// <summary>
+    /// RF-04: detalle de una negociacion con sus facturas (montos y tasas guardados al cotizar) y su linea de tiempo
+    /// (RN-20), del evento mas reciente al mas antiguo (Id descendente).
+    /// <list type="bullet">
+    /// <item>200 con el detalle. Un operador puede consultar cualquier negociacion; un proveedor solo las suyas (RN-19).</item>
+    /// <item>404 "NegotiationNotFound": no existe o es de otro proveedor (misma respuesta en ambos casos).</item>
+    /// <item>403 "UnauthorizedUser": el usuario no es operador ni un proveedor valido. Sin token valido el middleware responde 401.</item>
+    /// </list>
+    /// </summary>
+    private static async Task<IResult> GetNegotiationAsync(
+        long negotiationId, ClaimsPrincipal principal, AppDbContext db, IBusinessClock clock, CancellationToken ct)
+    {
+        var query = db.Negotiations.AsNoTracking().Where(n => n.Id == negotiationId);
+
+        if (principal.FindFirstValue(AppClaims.Role) == nameof(UserRole.SUPPLIER))
+        {
+            var (supplierId, forbidden) = await ResolveSupplierAsync(principal, db, ct);
+            if (forbidden is not null)
+                return forbidden;
+
+            query = query.Where(n => n.SupplierId == supplierId);
+        }
+
+        var negotiation = await query
+            .Include(n => n.Invoices.OrderBy(ni => ni.InvoiceId)).ThenInclude(ni => ni.Invoice)
+            .Include(n => n.Events.OrderByDescending(e => e.Id))
+            .AsSplitQuery()
+            .SingleOrDefaultAsync(ct);
+
+        if (negotiation is null)
+            return Results.NotFound(new ErrorResponse("NegotiationNotFound", "La negociacion no existe"));
+
+        var now = clock.Now;
+        var offset = now.Offset;
+
+        return Results.Ok(new NegotiationDetailResponse(
+            negotiation.Id,
+            Negotiation.DisplayStatusAt(negotiation.Status, negotiation.ExpiresAt, now).ToString(),
+            negotiation.Payer,
+            negotiation.ValueDate,
+            negotiation.TotalAmount,
+            negotiation.TotalDiscount,
+            negotiation.TotalCommission,
+            negotiation.TotalNet,
+            negotiation.QuotedAt.ToOffset(offset),
+            negotiation.ExpiresAt.ToOffset(offset),
+            [.. negotiation.Invoices.Select(ni => new NegotiationInvoiceDetail(
+                ni.Invoice.Code, ni.Amount, ni.Invoice.DueDate, ni.TermDays, ni.AnnualRate, ni.Discount,
+                ni.Commission, ni.Net))],
+            [.. negotiation.Events.Select(e => new NegotiationEventDetail(
+                e.Id, e.EventType.ToString(), e.FromStatus?.ToString(), e.ToStatus.ToString(), e.Actor,
+                e.OccurredAt.ToOffset(offset), e.CorrelationId))]));
+    }
+
+    /// <summary>
     /// Sin valor (o en blanco) toma <paramref name="defaultValue"/>; si no, exige un entero mayor que 0.
     /// </summary>
     private static bool TryParsePositive(string? raw, int defaultValue, out int value)
@@ -241,8 +299,7 @@ public static class Endpoints
         ClaimsPrincipal principal, AppDbContext db, CancellationToken ct)
     {
         if (principal.FindFirstValue(AppClaims.Role) != nameof(UserRole.SUPPLIER))
-            return (0, Results.Json(new ErrorResponse("UnauthorizedUser", "No puede acceder a esta funcionalidad como Operador"),
-                statusCode: StatusCodes.Status403Forbidden));
+            return (0, GetUnauthorizedUserResponse("No puede acceder a esta funcionalidad como Operador"));
 
         var providerCode = principal.FindFirstValue(AppClaims.SupplierId);
         var supplierId = await db.Users.AsNoTracking()
@@ -252,9 +309,11 @@ public static class Endpoints
 
         return supplierId is { } id
             ? (id, null)
-            : (0, Results.Json(new ErrorResponse("UnauthorizedUser", "El usuario no esta asociado a un proveedor"),
-                statusCode: StatusCodes.Status403Forbidden));
+            : (0, GetUnauthorizedUserResponse("El usuario no esta asociado a un proveedor"));
     }
+
+    private static IResult GetUnauthorizedUserResponse(string message) =>
+        Results.Json(new ErrorResponse("UnauthorizedUser", message), statusCode: StatusCodes.Status403Forbidden);
 
     private static IResult InvalidCredentials() =>
         Results.Json(new ErrorResponse("InvalidCredentials", "Credenciales invalidas"),
