@@ -415,7 +415,33 @@ Decisiones mias:
 **Decisión:** Se acepto sin modificaciones. \
 **Verificación:** Prueba manual de la interfaz, ejecucion de pruebas automaticas.
 
-### 11. [Titulo corto] · [Fecha y hora en orden cronologico]
+### 11. Listar negocioaciones paginadas · 2026-12-23 03:30 PM
+**Herramienta:** Claude Code Opus 5.6 \
+**Prompt:**
+```text
+Crear un nuevo endpoint GET /negotiations que devuelva las negociaciones del proveedor.
+
+Requerimientos:
+- RF-05: Listar negociaciones del proveedor, paginadas.
+
+Reglas de negocio:
+- RN-19: JWT obligatorio. Un proveedor solo ve lo suyo. El backend decide la autorización.
+- RN-10 (parte): La cotización vence a los 15 minutos o al cambiar el día hábil.
+
+Decisiones mias:
+- Solo accesible para los proveedores.
+- Parametros soportados: page (desde 1), pageSize (20 por defecto, máximo 100).
+- Order por defecto: quoted_at descendente y luego id, para que las páginas sean estables.
+- Una cotizacion QUOTED ya vencida se muestra como EXPIRED.
+- Mostrar la siguiente informacion por registro: id, status, valueDate, totalAmount, totalDiscount, totalCommission, totalNet, quotedAt, expiresAt
+- Incluir pruebas de integracion: Donde se accede a las negociaciones del proveedor actual, que no puede acceder a las negociaciones de otros proveedor y que las cotizaciones retornen como EXPIRED.
+```
+**Objetivo y contexto:** Implementar el endpoint que permite a los proveedores acceder a sus negociaciones y cotizaciones. Da contexto de que requerimiento esta atendiendo, las reglas de negocio asociadas y las decisiones para el nuevo endpoint. \
+**Resultado:** El agente implemento el nuevo endpoint con la paginacion y con la regla de mostrar el estado actual de la negociacion, agrego mas pruebas de integracion que no habia solicitado para probar casos limites con la paginacion. Cometio un error de olvidar llamar DateTimeOffset.ToUniversalTime() cuando iba guardar negociaciones a la base de datos porque el esquema en Postresql con el tipo "timestamp with time zone" solo offset 0 (UTC) es sortado. \
+**Decisión:** Se acepto la logica del nuevo endpoint y se modifico las nuevas pruebas de integracion hasta que funcionaran y verificar que si prueban el endpoint correctamente. \
+**Verificación:** Ejecucion de pruebas automaticas, llamado directo del endpoint, lectura del codigo.
+
+### 12. [Titulo corto] · [Fecha y hora en orden cronologico]
 **Herramienta:** Claude Code Opus 5.6 \
 **Prompt:**
 ```text

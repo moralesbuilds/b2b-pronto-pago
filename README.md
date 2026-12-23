@@ -224,6 +224,46 @@ Además de los códigos de RN-08 (tabla anterior):
 
 Otras respuestas: `400` `InvalidRequest` (cuerpo inválido o con códigos vacíos), `400` `InvalidBatchSize` (0 o más de 50 facturas), `400` `MissingIdempotencyKey` / `InvalidIdempotencyKey`, `401` sin token y `403` `UnauthorizedUser` con un token de operador. Repetir la misma clave devuelve la misma respuesta (también un `422`) con la cabecera `Idempotent-Replayed: true`.
 
+## Negociaciones del proveedor (RF-05)
+
+`GET /negotiations` lista las negociaciones del proveedor autenticado, de la cotización más reciente a la más antigua (`quotedAt` descendente y luego `id` descendente, para que las páginas sean estables). El proveedor se toma del token (RN-19): nunca se devuelven negociaciones de otro proveedor.
+
+```http
+GET /negotiations?page=1&pageSize=20
+Authorization: Bearer <token de proveedor>
+```
+
+| Parámetro | Valor | Por defecto |
+|---|---|---|
+| `page` | Entero desde 1 | 1 |
+| `pageSize` | Entero de 1 a 100 | 20 |
+
+```json
+{
+  "page": 1,
+  "pageSize": 20,
+  "totalItems": 1,
+  "totalPages": 1,
+  "items": [
+    {
+      "id": 1,
+      "status": "EXPIRED",
+      "valueDate": "2026-03-02",
+      "totalAmount": 3506.50,
+      "totalDiscount": 26.30,
+      "totalCommission": 17.53,
+      "totalNet": 3462.67,
+      "quotedAt": "2026-03-02T10:00:00-05:00",
+      "expiresAt": "2026-03-02T10:15:00-05:00"
+    }
+  ]
+}
+```
+
+Una cotización `QUOTED` cuya vigencia ya pasó se muestra como `EXPIRED` (RN-10); el estado guardado no cambia. `quotedAt` y `expiresAt` van en hora del negocio, como en `POST /quote_invoices`. Una página después de la última responde `200` con `items` vacío.
+
+Otras respuestas: `400` `InvalidPagination` (`page` o `pageSize` fuera de rango o no enteros), `401` sin token y `403` `UnauthorizedUser` con un token de operador.
+
 ## Ejemplo de uso
 
 1. [TODO: Paso y solicitud]
@@ -301,6 +341,9 @@ Lo que el enunciado no define y yo decidi:
 | RN-09 (varios pagadores) | Una negociación tiene un solo pagador, pero el enunciado solo exige que las facturas sean del mismo proveedor. | Todas las facturas del lote deben ser del mismo pagador; la que no lo sea falla con `PAYER_MISMATCH`. |
 | RN-10 (cambio de día hábil) | No se define a qué hora cambia el día hábil. | Cambia cuando cambia la fecha valor: a la medianoche (hora del negocio) siguiente a la fecha valor. A las 23:55 de un día hábil la cotización vence a las 00:00; un sábado a las 23:59 la fecha valor sigue siendo el lunes, así que solo aplican los 15 minutos. |
 | RN-10 (cotización vencida) | Aún no hay un proceso que pase las cotizaciones vencidas a `EXPIRED`. | Una cotización `QUOTED` con `ExpiresAt` pasado deja de retener sus facturas: se pueden volver a cotizar y `GET /invoices` las muestra elegibles. |
+| RN-10 (estado en la lista) | No hay un proceso que pase las cotizaciones vencidas a `EXPIRED`, pero el proveedor debe verlas vencidas. | `GET /negotiations` muestra `EXPIRED` cuando una negociación sigue en `QUOTED` y su `expiresAt` ya pasó (`Negotiation.DisplayStatusAt`), con el mismo criterio que la retención de facturas. El estado guardado no cambia. |
+| RF-05 (paginación) | No se definen parámetros, tamaño de página ni orden. | `page` desde 1 y `pageSize` de 1 a 100 (20 por defecto); un valor fuera de rango o que no es entero responde 400 `InvalidPagination` en lugar de ajustarse en silencio. Orden: `quotedAt` descendente y luego `id` descendente. La respuesta incluye `totalItems` y `totalPages`. |
+| RF-05 (operadores) | No se define si el operador puede ver las negociaciones. | `GET /negotiations` es solo para proveedores; un operador recibe 403 `UnauthorizedUser`. |
 | RN-08 (cotizaciones paralelas) | No se define qué pasa si dos cotizaciones piden la misma factura a la vez. | `QuoteService` bloquea las facturas del lote (`SELECT ... FOR UPDATE`) hasta confirmar: la segunda cotización espera y luego falla con `IN_ACTIVE_NEGOTIATION`. |
 | RN-20 (correlación) | No se define de dónde sale el identificador de correlación. | Es el trace id W3C de la solicitud HTTP (respeta la cabecera `traceparent` si el cliente la envía). La creación de la cotización se registra como un cambio de estado sin estado anterior (`FromStatus` nulo) hacia `QUOTED`. |
 | RF-F3 (vigencia restante) | No se define con qué reloj la calcula el frontend; el reloj del negocio puede no coincidir con el del navegador. | El backend devuelve `quotedAt` junto a `expiresAt`. El frontend toma su diferencia como vigencia y le resta el tiempo transcurrido desde que recibió la respuesta. |
@@ -313,6 +356,7 @@ Lo que el enunciado no define y yo decidi:
 - RF-F3: si el backend repite una cotización por idempotencia, devuelve el `quotedAt` original y el frontend cuenta la vigencia desde que recibe la repetición; puede mostrar hasta el tiempo transcurrido entre ambas solicitudes de más.
 - RF-F3: el frontend no limita el lote a 50 facturas; si se seleccionan más, el modal muestra el error `InvalidBatchSize` del backend.
 - Un registro de idempotencia vencido solo se borra cuando alguien vuelve a usar su clave; los que nunca se repiten quedan en la tabla, que crece con cada escritura.
+- RF-05: `GET /negotiations` usa paginación por desplazamiento (`OFFSET`): si se crea una cotización mientras el cliente recorre las páginas, los elementos se corren y puede ver uno repetido. Tampoco hay un índice compuesto `(SupplierId, QuotedAt, Id)`; con muchas negociaciones por proveedor convendría agregarlo.
 - RN-20: `NegotiationEvents` solo recibe inserciones desde el código, pero la base todavía no impide `UPDATE` ni `DELETE` sobre la tabla.
 - El worker de desembolsos y el API estan agrupados en un solo backend; no requiere otro comando de inicio ni un servicio de mensajeria pero si el backend falla, ambos componentes estaran fuera de servicio.
 

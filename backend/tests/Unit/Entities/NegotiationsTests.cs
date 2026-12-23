@@ -278,4 +278,24 @@ public class NegotiationsTests
 
         Assert.Equal(NegotiationStatus.CLOSED, negotiation.Status);
     }
+
+    [Theory]
+    [InlineData(-1, "EXPIRED")]  // vigencia pasada
+    [InlineData(0, "EXPIRED")]   // vence en el instante ExpiresAt, como HoldsInvoicesAt
+    [InlineData(1, "QUOTED")]    // aun vigente
+    public void DisplayStatusAt_Quoted_IsExpiredOnceItsValidityEnds(int minutesUntilExpiry, string expected)
+    {
+        var status = Negotiation.DisplayStatusAt(NegotiationStatus.QUOTED, Now.AddMinutes(minutesUntilExpiry), Now);
+
+        Assert.Equal(expected, status.ToString());
+    }
+
+    [Theory]
+    [InlineData(NegotiationStatus.CONFIRMED)]
+    [InlineData(NegotiationStatus.DISBURSED)]
+    [InlineData(NegotiationStatus.CANCELLED)]
+    public void DisplayStatusAt_NotQuoted_KeepsStoredStatusEvenIfExpiresAtPassed(NegotiationStatus stored)
+    {
+        Assert.Equal(stored, Negotiation.DisplayStatusAt(stored, Now.AddHours(-1), Now));
+    }
 }

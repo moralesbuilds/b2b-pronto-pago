@@ -30,7 +30,13 @@ public static class Endpoints
 
         // RF-02: cotizar un lote de facturas. Es una escritura: exige Idempotency-Key (RN-18).
         app.MapPost("/quote_invoices", QuoteInvoicesAsync).WithName("QuoteInvoices").RequireAuthorization();
+
+        // RF-05: negociaciones del proveedor autenticado, paginadas.
+        app.MapGet("/negotiations", ListNegotiationsAsync).WithName("ListNegotiations").RequireAuthorization();
     }
+
+    public const int DefaultPageSize = 20;
+    public const int MaxPageSize = 100;
 
     /// <summary>
     /// Saludable (200 "OK") si el backend logra conectarse con la base de datos;
@@ -161,6 +167,70 @@ public static class Endpoints
 
         return await idempotency.ExecuteAsync(request, supplierId,
             token => quotes.QuoteAsync(supplierId, codes, correlationId, token), ct);
+    }
+
+    /// <summary>
+    /// RF-05: negociaciones del proveedor autenticado, de la cotizacion mas reciente a la mas antigua
+    /// (QuotedAt descendente y luego Id descendente, para que las paginas sean estables).
+    /// <list type="bullet">
+    /// <item>200 con la pagina pedida; una pagina despues de la ultima viene sin elementos.</item>
+    /// <item>400 "InvalidPagination": page no es un entero desde 1 o pageSize no es un entero de 1 a 100.</item>
+    /// <item>403 "UnauthorizedUser": quien consulta no es un proveedor. Sin token valido el middleware responde 401.</item>
+    /// </list>
+    /// </summary>
+    private static async Task<IResult> ListNegotiationsAsync(
+        ClaimsPrincipal principal, AppDbContext db, IBusinessClock clock, string? page, string? pageSize,
+        CancellationToken ct)
+    {
+        var (supplierId, forbidden) = await ResolveSupplierAsync(principal, db, ct);
+        if (forbidden is not null)
+            return forbidden;
+
+        // Se leen como texto para responder con ErrorResponse (y no con el 400 vacio del enlace de parametros).
+        if (!TryParsePositive(page, 1, out var pageNumber) ||
+            !TryParsePositive(pageSize, DefaultPageSize, out var size) || size > MaxPageSize)
+            return Results.BadRequest(new ErrorResponse("InvalidPagination",
+                $"page debe ser un entero desde 1 y pageSize un entero de 1 a {MaxPageSize}"));
+
+        var now = clock.Now;
+        var query = db.Negotiations.AsNoTracking().Where(n => n.SupplierId == supplierId);
+
+        var totalItems = await query.CountAsync(ct);
+        var rows = await query
+            .OrderByDescending(n => n.QuotedAt)
+            .ThenByDescending(n => n.Id)
+            .Skip((int)Math.Min((long)(pageNumber - 1) * size, int.MaxValue))
+            .Take(size)
+            .ToListAsync(ct);
+
+        var items = rows.Select(n => new NegotiationItem(
+            n.Id,
+            Negotiation.DisplayStatusAt(n.Status, n.ExpiresAt, now).ToString(),
+            n.ValueDate,
+            n.TotalAmount,
+            n.TotalDiscount,
+            n.TotalCommission,
+            n.TotalNet,
+            n.QuotedAt.ToOffset(now.Offset),
+            n.ExpiresAt.ToOffset(now.Offset))).ToList();
+
+        var totalPages = (int)Math.Ceiling(totalItems / (double)size);
+        return Results.Ok(new NegotiationListResponse(pageNumber, size, totalItems, totalPages, items));
+    }
+
+    /// <summary>
+    /// Sin valor (o en blanco) toma <paramref name="defaultValue"/>; si no, exige un entero mayor que 0.
+    /// </summary>
+    private static bool TryParsePositive(string? raw, int defaultValue, out int value)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            value = defaultValue;
+            return true;
+        }
+
+        return int.TryParse(raw, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+            out value) && value > 0;
     }
 
     /// <summary>

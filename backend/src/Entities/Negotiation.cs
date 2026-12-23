@@ -76,6 +76,14 @@ public class Negotiation
     }
 
     /// <summary>
+    /// RN-10: estado que se muestra en <paramref name="now"/>. Una cotizacion QUOTED cuya vigencia ya paso se muestra
+    /// como EXPIRED aunque nadie la haya pasado a ese estado; con el mismo criterio que <see cref="HoldsInvoicesAt"/>
+    /// (vence en el instante <see cref="ExpiresAt"/>). No cambia el estado guardado.
+    /// </summary>
+    public static NegotiationStatus DisplayStatusAt(NegotiationStatus status, DateTimeOffset expiresAt, DateTimeOffset now) =>
+        status == NegotiationStatus.QUOTED && expiresAt <= now ? NegotiationStatus.EXPIRED : status;
+
+    /// <summary>
     /// RN-20: registra el nacimiento de la negociacion en QUOTED (evento STATUS_CHANGED sin estado anterior).
     /// Se llama una sola vez, al crear la cotizacion.
     /// </summary>
