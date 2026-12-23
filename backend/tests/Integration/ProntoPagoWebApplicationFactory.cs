@@ -24,12 +24,15 @@ public class ProntoPagoWebApplicationFactory : WebApplicationFactory<Program>, I
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
+        // UseSetting se aplica antes de que corra Program.cs, que lee la cadena de conexion antes de builder.Build().
+        // ConfigureAppConfiguration se aplica recien en Build(): solo sirve para valores que se leen despues
+        // (opciones y app.Configuration). En CI no hay .env, asi que la cadena tiene que venir de aqui.
+        builder.UseSetting("ConnectionStrings:Default", _dbContainer.GetConnectionString());
         builder.ConfigureAppConfiguration(config => config.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Jwt:Secret"] = "clave-de-pruebas-de-integracion-de-al-menos-32-bytes",
             ["Jwt:Issuer"] = "https://demo.test",
             ["Jwt:Audience"] = "test-audience",
-            ["ConnectionStrings:Default"] = _dbContainer.GetConnectionString(),
             // Las migraciones se aplican en InitializeAsync; si el host migrara al iniciar,
             // las pruebas que apuntan a una base de datos inexistente fallarian antes de ejecutarse.
             ["Database:MigrateOnStartup"] = "false",
