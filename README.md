@@ -15,7 +15,7 @@ cp .env.example .env
 docker compose -f backend/compose.yaml up -d db
 [TODO: comando que aplica las migraciones y carga los datos semilla]
 dotnet run --project backend/src/Backend.csproj
-[TODO: comando que levanta el frontend]
+cd frontend && npm install && npm start
 ```
 
 ### Levantar el backend y la base de datos
@@ -52,6 +52,18 @@ dotnet run --project backend/src/Backend.csproj
 ```
 
 En `.env`, ajusta `ConnectionStrings__Default` (host `localhost`, usuario y contraseña de tu instalación).
+
+### Levantar el frontend
+
+El frontend es una aplicación Angular en `frontend/`. Requiere Node.js (ver [Requisitos](#requisitos)).
+
+```bash
+cd frontend
+npm install   # solo la primera vez o cuando cambie package.json
+npm start     # servidor de desarrollo (ng serve)
+```
+
+La aplicación queda en http://localhost:4200 y se recarga sola al guardar cambios. Para generar la versión de producción usa `npm run build`; el resultado queda en `frontend/dist/frontend`.
 
 ## Requisitos
 
