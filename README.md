@@ -235,10 +235,16 @@ Lo que el enunciado no define y yo decidi:
 | RN-19 (`/health`) | No se define qué es "saludable". | Saludable = el backend logra conectarse a la base de datos (200 `OK`); si no puede o tarda más de 3 s, responde 503 `Unhealthy`. `/health` y `/signin` son públicas; las demás rutas exigen un JWT válido. |
 | RN-08 (negociación activa) | No se define qué es una negociación activa. | Activa = `QUOTED`, `CONFIRMED`, `DISBURSING` o `DISBURSEMENT_FAILED` (`Negotiation.IsActive`). Los estados finales (`DISBURSED`, `CANCELLED`, `CLOSED`, `EXPIRED`) no retienen la factura. |
 | RN-08 (motivos) | No se define si se informa un solo motivo o todos. | `GET /invoices` devuelve todos los motivos que apliquen, en el orden de la tabla de códigos. |
+| RN-18 (formato de la clave) | No se define el formato de `Idempotency-Key`. | Debe ser un UUID. Sin cabecera, vacía, repetida o con otro formato: 400 (`MissingIdempotencyKey` o `InvalidIdempotencyKey`). La clave es única por usuario: dos usuarios pueden usar el mismo valor sin chocar. |
+| RN-18 ("mismo contenido") | No se define qué hace que dos solicitudes sean iguales. | Se comparan el método y la ruta (`POST /negotiations`). La misma clave en otra ruta responde 422 `IdempotencyKeyReused`. El cuerpo todavía no se compara (ver Limitaciones). |
+| RN-18 (respuestas de error) | No se define si un error también se repite. | Si la operación responde 4xx o 5xx, sus cambios se deshacen y se guarda el error: repetir la clave devuelve el mismo error. Si la operación falla con una excepción inesperada, no se guarda nada y la clave se puede reintentar. |
+| RN-18 (vigencia) | Solo se pide un mínimo de 24 horas. | La clave vale exactamente 24 horas, contadas desde `CreatedAt` con el reloj de la base. Si se repite después, el servicio borra el registro vencido y ejecuta la operación como una solicitud nueva. |
 | Reloj del negocio | "La hora debe poder fijarse por configuración" no dice si el reloj queda detenido. | `Business__StartTime` fija la hora inicial y el reloj avanza desde ahí en tiempo real, para que las cotizaciones puedan vencer (ES-12). Los tokens JWT usan la hora real, no la del negocio. |
 
 ## Limitaciones
  
+- RN-18: la idempotencia compara método y ruta, no el cuerpo. Repetir una clave en el mismo endpoint con otro cuerpo devuelve la respuesta original en lugar de un error. Cumplirlo por completo requiere guardar un hash del cuerpo en `IdempotencyRecords`.
+- Un registro de idempotencia vencido solo se borra cuando alguien vuelve a usar su clave; los que nunca se repiten quedan en la tabla, que crece con cada escritura.
 - El worker de desembolsos y el API estan agrupados en un solo backend; no requiere otro comando de inicio ni un servicio de mensajeria pero si el backend falla, ambos componentes estaran fuera de servicio.
 
 ## Problemas frecuentes

@@ -11,6 +11,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<Negotiation> Negotiations => Set<Negotiation>();
     public DbSet<NegotiationInvoice> NegotiationInvoices => Set<NegotiationInvoice>();
     public DbSet<NegotiationEvent> NegotiationEvents => Set<NegotiationEvent>();
+    public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -150,6 +151,20 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             evt.HasOne<Negotiation>().WithMany(n => n.Events)
                 .HasForeignKey(e => e.NegotiationId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<IdempotencyRecord>(record =>
+        {
+            record.ToTable("IdempotencyRecords");
+
+            // RN-18: la clave es unica por usuario; dos usuarios pueden usar el mismo valor sin chocar.
+            record.HasKey(r => new { r.Key, r.UserId });
+            record.Property(r => r.Key).HasColumnType("uuid");
+            record.Property(r => r.UserId).HasColumnType("bigint");
+            record.Property(r => r.RequestPath).HasColumnType("text").IsRequired();
+            record.Property(r => r.StatusCode).HasColumnType("integer").IsRequired();
+            record.Property(r => r.ResponseBody).HasColumnType("text").IsRequired();
+            record.Property(r => r.CreatedAt).HasColumnType("timestamptz").HasDefaultValueSql("now()").IsRequired();
         });
     }
 

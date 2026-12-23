@@ -264,7 +264,49 @@ Esqueleto: @/frontend
 **Decisión:** Se acepto gran parte del codigo, solo se requirieron algunos ajustes con respecto al posicionamiento del menu que no tuve en cuenta que el agente agregaria el menu Inicio y ajustar el boton de cerrar sesion que no se ve bien cuando esta en la vista mobile. \
 **Verificación:** Lectura de codigo, prueba manual de la UI y verificacion manual de los datos mostrados.
 
-### 7. [Titulo corto] · [Fecha y hora en orden cronologico]
+### 7. Manejo de idempotencia · 2026-12-23 11:45 AM
+**Herramienta:** Claude Code Opus 5.6 \
+**Prompt:**
+```text
+Implementar los mecanismos basicos requeridos para llevar control de idempotentias para solicitude que escriben en la base de datos .
+
+Requerimientos:
+- RN-18: Toda escritura exige la cabecera Idempotency-Key . Misma clave y mismo contenido: misma respuesta, sin
+efectos nuevos, también en solicitudes paralelas. Misma clave y otro contenido: error. Sin clave: error.
+Vigencia mínima: 24 horas.
+- RN-15: El pago de una negociación ocurre como máximo una vez, aunque haya reintentos,
+  mensajes repetidos o respuestas perdidas.
+
+Decisiones mias:
+- Migracion: Implementar tabla IdempotencyRecords y atarlo a la entidad IdempotencyRecord con las siguientes columnas y constraints
+Key: UUID NOT NULL
+UserId: BIGINT NOT NULL
+RequestPath: TEXT NOT NULL
+StatusCode: INT NOT NULL
+ResponseBody: TEXT NOT NULL
+CreatedAt: TIMESTAMPTZ NOT NULL DEFAULT NOW()
+PRIMARY KEY (Key, UserId)
+
+- Supuesto: No se especifica formato para Idempotency-Key, se asume UUID.
+- Supuesto: Para mantener la logica mas sencilla solo se compara el RequestPath y StatusCode
+- Supuesto: Se asume que los errores en la operacion se repiten y se guardan en el registro de idempotencia
+- Implementar un servicio general que se encargue de tomar el request, la operacion concreta y que lo envuelva en una transaccion
+- Antes de de la transaccion verificar que el request incluya el encabezado "Idempotency-Key" de lo contrario salir pronto mandando un response BadRequest
+- Dentro de la transaccion usar el request para generar un IdempotencyRecord y guardarlo en la base de datos, si hay conflicto en la tabla, ignora
+- Si no se logro insertar el registro entonces verificar el registro existente, verificar si el idempotency key ya se uso si la solicitud son diferentes o usar el cuerpo del registro existente si corresponde a la misma solicitud.
+- Antes de la operacion concreta crear un savepoint
+- Ejecutar la operacion concreta
+- Si la operacion falla, hacer rollback desde el savepoint especifico
+- Hacer commit a todos los cambios hasta el momento, al menos que guarde el idemptency record
+- Realizar las pruebas unitarias para el nuevo servicio.
+- Si la llave de idempotencia lleva mas de 24 horas, borrarla automaticamente de la base de datos en el servicio.
+```
+**Objetivo y contexto:** El objetivo fue poder programar la logica de idempotencia para poder ser consumida para los nuevos endpoints que se programaran. Se le proveyo las reglas de negocios y requerimientos, se le proveyo el esquema de la tabla y el paso a paso para impementar el servicio. \
+**Resultado:** Genero el nuevo servicio @backend/src/Services/IdempotencyService.cs que implementa la logica de idempotencia tal como lo habia descrito. Incluso desafio uno de los requerimientos de pruebas unitarias y las cambio a pruebas de integracion porque asumio correctamente que no se pueden implementar pruebas unitarias directamente por que la logica requiere de funcionalidades reales de base de datos. \
+**Decisión:** Aceptar el resultado y tambien aceptar la mejora de las pruebas. \
+**Verificación:** Lectura de codigo, ejecucion de pruebas, verificacion del esquema directamente en la base de datos.
+
+### 8. [Titulo corto] · [Fecha y hora en orden cronologico]
 **Herramienta:** Claude Code Opus 5.6 \
 **Prompt:**
 ```text
