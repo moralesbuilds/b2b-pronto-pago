@@ -60,7 +60,88 @@ Pruebas: @backend/tests/Integration/Endpoints/SignInEndpointTests.cs
 **Decisión:** Se acepto casi todo el cambio dejando pero realizando ajustes menores al codigo, llenando los espacios que se le impidio llenar al agente de manera intencionada. Se movio las clases de SignInRequest, SignInResponse y ErrorResponse en su propia carpeta. Poner manualmente el codigo para ejecutar las migraciones de EF.core al iniciar el backend y completar las pruebas unitarias para la clase TokenService \
 **Verificación:** Ejecucion de pruebas de integracion, ejecucion del archivo .http generado, ejecucion manual y revision del codigo generado.
 
-### 3. [Titulo corto] · [Fecha y hora en orden cronologico]
+### 3. Esquema de negociaciones y facturas · 2026-12-22 11:01 PM
+**Herramienta:** Claude Code Opus 5.6 \
+**Prompt:**
+```text
+Implementar los siguientes esquemas para almacenar negociaciones y facturas
+Requerimientos:
+- RN-01:	Solo USD, 2 decimales, aritmética decimal exacta. El descuento y la comisión se redondean una vez por factura, con mitad hacia arriba (0,005 sube a 0,01). Los totales suman valores ya redondeados.
+- RN-02:	Fecha valor: hoy si es día hábil. Si no, el siguiente día hábil (lunes a viernes, sin festivos en el anexo A)
+- RN-03:	Plazo = días calendario entre la fecha valor y el vencimiento.
+- RN-04:    Tasa anual: según el plazo, con la tabla del Anexo A. Aplica a la factura completa.
+- RN-05:    Descuento = valor × tasa × plazo / 360.
+- RN-06:    Comisión = el mayor entre 2,00 y valor × 0,5 %.
+- RN-07:    Neto = valor − descuento − comisión. Es lo que se paga al proveedor y debe ser mayor que 0.
+
+Mis decisiones:
+- Migracion: Implementar tabla Payers y atarlo a la entidad Payer con las siguientes columnas y constraints
+Id: BIGINT PK
+Payer: VARCHAR(5) NOT NULL UNIQUE
+LimitQuota: NUMERIC(18, 2) NOT NULL CHECK (LimitQuota >= 0)
+ReservedQuota: NUMERIC(18, 2) NOT NULL
+UsedQuota: NUMERIC(18, 2) NOT NULL
+CHECK (ReservedQuota >= 0)
+CHECK (UsedQuota >= 0)
+CHECK (ReservedQuota + UsedQuota <= LimitQuota)
+
+- Migracion: Implementar tabla Negotiations y atarlo a la entidad Negotiation con las siguientes columnas y constraints
+Id: BIGINT PK
+Payer: VARCHAR(5) NOT NULL FK Payers.Payer
+SupplierId: BIGINT NOT NULL FK Providers.Id
+Status: TEXT NOT NULL CHECK IN ('QUOTED','CONFIRMED','DISBURSING','DISBURSED', 'DISBURSEMENT_FAILED','CANCELLED','CLOSED','EXPIRED')
+ValueDate: DATE NOT NULL
+TotalAmount: NUMERIC(18, 2) NOT NULL
+TotalDiscount: NUMERIC(18, 2) NOT NULL
+TotalCommission: NUMERIC(18, 2) NOT NULL
+TotalNet: NUMERIC(18, 2) NOT NULL CHECK (TotalNet > 0)
+QuotedAt: TIMESTAMPTZ NOT NULL
+ExpiresAt: TIMESTAMPTZ NOT NULL
+CHECK (TotalNet = TotalAmount − TotalDiscount − TotalCommission)
+
+- Migracion: Crear la tabla Invoices con la entidad Invoice e incluir las siguientes columnas cons sus respectivos constratints
+Id: BIGINT PK
+Payer: VARCHAR(5) NOT NULL FK Payers.Payer
+SupplierId: BIGINT NOT NULL FK Users.Id
+Invoice: VARCHAR(7) NOT NULL UNIQUE
+Amount: NUMERIC(18, 2) NOT NULL
+DueDate: Date NOT NULL
+Status: TEXT NOT NULL CHECK IN ('AVAILABLE', 'NEGOTIATED', 'BLOCKED')
+
+- Migracion: Implementar tabla NegotiationInvoices y atarlo a la entidad NegotiationInvoice con las siguientes columnas y constraints
+NegotiationId: BIGINT NOT NULL FK Negotiations.Id
+InvoiceId: BIGINT NOT NULL FK Invoices.Id
+Amount: NUMERIC(18, 2) NOT NULL
+TermDays: INTEGER NOT NULL
+AnnualRate: NUMERIC(9, 6) NOT NULL
+Discount: NUMERIC(18, 2) NOT NULL
+Commission: NUMERIC(18, 2) NOT NULL
+Net: NUMERIC(18, 2) NOT NULL
+PRIMARY KEY (NegotiationId, InvoiceId)
+
+- Migracion: Implementar table NegotiationEvents y atarlo a la entidad NegotiaionEvent con las siguientes columnas y constraints
+Id: BIGINT PK
+NegotiationId: BIGINT NOT NULL FK Negotiations.Id
+EventType: TEXT NOT NULL CHECK IN ('STATUS_CHANGED', 'PAYMENT_ATTEMPTED', 'PAYMENT_TRANSIENT_ERROR', 'PAYMENT_RESULT_UNKNOWN', 'PAYMENT_STATUS_CHECKED')
+FromStatus: TEXT NOT NULL CHECK IN ('QUOTED','CONFIRMED','DISBURSING','DISBURSED', 'DISBURSEMENT_FAILED','CANCELLED','CLOSED','EXPIRED')
+ToStatus: TEXT NOT NULL CHECK IN ('QUOTED','CONFIRMED','DISBURSING','DISBURSED', 'DISBURSEMENT_FAILED','CANCELLED','CLOSED','EXPIRED')
+Actor: TEXT NOT NULL
+OcurredAt: TIMESTAMPTZ NOT NULL DEFAULT
+
+- Siembra de datos: agregar migraciones que permita sembrar datos para las tablas Payers, Invoices
+
+- Comprobar que las tablas estan bien formuladas y detenerse a preguntar ante cualquier inconsistencia.
+
+- Agregar en @ARCHITECTURE.md una seccion "## Reglas de negocio y dónde se cumplen" con la siguiente tabla
+| Regla | Resumen | Implementación | Protección en la base | Prueba |
+|---|---|---|---|---|
+```
+**Objetivo y contexto:** Definir el resto de tablas y entidades para poder implementar funcionalidades mas avanzadas, se proporciono las reglas de negocio asociadas y el esquema de las tablas a definir en la base de datos.  \
+**Resultado:** El agente genero la migracion para implementar el esquema que se le paso al prompt, dado que le bloquee el acceso a los archivos de migracion que ya habia escrito porque potencialmente contienen datos sensibles la nueva migracion para la siembra de datos esta duplicada. \
+**Decisión:** Se acepta el archivo @backend/src/Data/Migrations/20261223045827_CreateNegotiationsSchema.cs y todos los archivos nuevos en @backend/src/Entities, el contenido de @backend/src/Data/Migrations/20261223045828_SeedPayersAndInvoices.cs se reescribira manualmente para cumplir lo que se esperaba.  \
+**Verificación:** Lectura del codigo, ejecicion manual del backend y verificacion del esquema de la base de datos usando Dbeaver.
+
+### 4. [Titulo corto] · [Fecha y hora en orden cronologico]
 **Herramienta:** Claude Code Opus 5.6 \
 **Prompt:**
 ```text

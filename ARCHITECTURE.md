@@ -38,10 +38,23 @@ flowchart LR
 |---|---|---|
 | Frontend | Permite a los usuarios proveedores listar las facturas disponibles, listar y visualizar negociaciones, y ver el cupo disponible en el flujo de manera visual | /frontend |
 | API | Permite a los usuarios proveedores y operadores acceder a la funcionalidad de facturas, negociaciones y cotizaciones | /backend/src/Endpoints |
-| Negociaciones, cupos y facturas | Guarda la informacion requerida para que los usuarios lleven a cabo sus transacciones | [ruta] |
+| Negociaciones, cupos y facturas | Guarda la informacion requerida para que los usuarios lleven a cabo sus transacciones | /backend/src/Entities, /backend/src/Data |
 | Tabla outbox | Guarda los mensajes de desembolso en la misma transacción que la confirmación | [ruta] |
 | Worker | Toma mensajes, llama a tesorería, reintenta y resuelve resultados desconocidos | /backend/src/Workers |
 | Tesorería simulada | Adaptador que paga y consulta por referencia. Es el único componente que lee y escribe su almacén, separado de la base del negocio | [ruta] |
+
+## Reglas de negocio y dónde se cumplen
+
+| Regla | Resumen | Implementación | Protección en la base | Prueba |
+|---|---|---|---|---|
+| RN-01 | Solo USD, 2 decimales, aritmética decimal exacta. Descuento y comisión se redondean una vez por factura (mitad hacia arriba); los totales suman valores ya redondeados | Montos como `decimal` en las entidades (`/backend/src/Entities`). Redondeo: pendiente en el servicio de cotización | Todas las columnas de dinero son `NUMERIC(18, 2)`; `CK_Negotiations_TotalNet` exige `TotalNet = TotalAmount − TotalDiscount − TotalCommission` | Pendiente |
+| RN-02 | Fecha valor: hoy si es día hábil; si no, el siguiente día hábil (lunes a viernes, sin festivos del Anexo A) | Pendiente en el servicio de cotización | `Negotiations.ValueDate DATE NOT NULL` | Pendiente |
+| RN-03 | Plazo = días calendario entre la fecha valor y el vencimiento | Pendiente en el servicio de cotización | `NegotiationInvoices.TermDays INTEGER NOT NULL` | Pendiente |
+| RN-04 | Tasa anual según el plazo (tabla del Anexo A), aplicada a la factura completa | Pendiente en el servicio de cotización | `NegotiationInvoices.AnnualRate NUMERIC(9, 6)` guarda la tasa usada como fracción (0.125000 = 12,5 %) | Pendiente |
+| RN-05 | Descuento = valor × tasa × plazo / 360 | Pendiente en el servicio de cotización | `NegotiationInvoices.Discount NUMERIC(18, 2) NOT NULL` | Pendiente |
+| RN-06 | Comisión = el mayor entre 2,00 y valor × 0,5 % | Pendiente en el servicio de cotización | `NegotiationInvoices.Commission NUMERIC(18, 2) NOT NULL` | Pendiente |
+| RN-07 | Neto = valor − descuento − comisión; es lo que se paga al proveedor y debe ser mayor que 0 | Pendiente en el servicio de cotización | `CK_Negotiations_TotalNet_Positive` (`TotalNet > 0`) y `CK_Negotiations_TotalNet` | Pendiente |
+| Cupo | El cupo del pagador nunca queda negativo | Reserva atómica al confirmar: pendiente | `CK_Payers_ReservedQuota`, `CK_Payers_UsedQuota` (`>= 0`) y `CK_Payers_QuotaWithinLimit` (`ReservedQuota + UsedQuota <= LimitQuota`) | Pendiente |
 
 ## Vista 2: Operaciones en AWS
 
