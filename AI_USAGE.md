@@ -141,7 +141,7 @@ OcurredAt: TIMESTAMPTZ NOT NULL DEFAULT
 **Decisión:** Se acepta el archivo @backend/src/Data/Migrations/20261223045827_CreateNegotiationsSchema.cs y todos los archivos nuevos en @backend/src/Entities, el contenido de @backend/src/Data/Migrations/20261223045828_SeedPayersAndInvoices.cs se reescribira manualmente para cumplir lo que se esperaba.  \
 **Verificación:** Lectura del codigo, ejecicion manual del backend y verificacion del esquema de la base de datos usando Dbeaver.
 
-### 5. Estados de la negociaciones · 2026-12-23 07:52 AM
+### 4. Estados de la negociaciones · 2026-12-23 07:52 AM
 **Herramienta:** Claude Code Opus 5.6 \
 **Prompt:**
 ```text
@@ -167,7 +167,7 @@ Decisiones mias:
 **Decisión:** Se aceptaron los cambios y las sugerencias realizadas. \
 **Verificación:** Lectura del codigo y ejecucion de las pruebas antes y despues.
 
-### 6. Listar Facturacion de proveedores · 2026-12-23 09:02 AM
+### 5. Listar Facturacion de proveedores · 2026-12-23 09:02 AM
 **Herramienta:** Claude Code Opus 5.6 \
 **Prompt:**
 ```text
@@ -225,7 +225,46 @@ Decisiones mias:
 **Decisión:** Se acepto gran parte del codigo, haciendo ajustes menores y modificando el lifetime de los servicios de Singleton a Scoped. \
 **Verificación:** Ejecucion del conjunto de pruebas, Ejecucion manual del flujo de facturacion para los proveedores de datos de prueba, Revision y lectura del codigo.
 
-### 6. [Titulo corto] · [Fecha y hora en orden cronologico]
+### 6. Ingreso de usuarios y listar facturas · 2026-12-23 10:30 AM
+**Herramienta:** Claude Code Opus 5.6 \
+**Prompt:**
+```text
+Generar tres paginas: una "/" para mostrar un mensaje de bienvenida al usuario, una con la ruta "/ingreso" para permitir el acceso a los usuarios, y la tercera ruta "/facturas" para ver las facturas del usuario logueado si es un proveedor
+
+Requerimientos:
+- RF-F1: Ingreso con un usuario de cada rol (mecanismo simple, a su elección)
+- RF-F2: Lista de facturas con selección de las elegibles.
+- La UI debe ser responsive para mobile y desktop.
+- Dar soporte de accesibilidad basico: etiquetas, teclado, foco visible, contraste y "aria-live"
+- El frontend solo muestra lo que le manda el backend
+
+Decisiones mias:
+- Para la ruta "/ingreso" mostrar un formulario centrado en caja con un solo campo que pregunte por el "Username" y un boton que diga "Ingresar"
+- El boton de ingreso llama el endpoint "/signin", si el endpoint no es exitoso entonces debe mostrar un mensaje de banner con el contenido del mensaje que manda el backend.
+- El boton debe permanecer desabilidato mientras procesa la solucitud.
+- Si "/signin" funciona entonces el usuario es redirigido a la ruta "/"
+- Cuando el usuario es logueado guardar el token en localStorage (para mantener el mecanismo simple, ignora alternaticas como HTTPOnly Cookies)
+- Si el usuario no ha ingresado o cerro la sesion entonces debe ser redirigido automaticamente a la ruta "/ingreso"
+- Para todas las paginas fuera de "/ingreso" debe incluir un layout con una barra de titulo, al lado izquierdo debe incluir el nombre de la empresa "ProntoPago", Y al lado izquierdo incluir el nombre del usuario y un boton para cerrar sesion que borra el token de localStorage
+- El layout tambien tiene un menu lateral al lado izquierdo que muestra las diferentes opciones que puede acceder el usuario y varian dependiendo del rol del usuario.
+- En la ruta "/" mostrar un mensaje de bienvenida para el usuario, no incluye mas interacciones aqui.
+- La ruta "/facturas" aparece en el menu lateral como primera opcion y solo esta disponibles para usuarios con el rol de proveedor.
+- En la ruta de facturas mostrar una tabla que es alimentada con el endpoint "/invoices" y mostrar las siguientes columnas:
+Columna con checkbox = esta habilidado si items[].eligible es "true"
+"Factura" = items[].invoice
+"Valor (USD)" = items[].amount
+"Vencimiento" = items[].dueDate
+"Estado" = items[].status
+"Plazo" = items[].termDays
+
+Esqueleto: @/frontend
+```
+**Objetivo y contexto:**  El objetivo es completar el flujo de autenticacion, mostrar las facturas que un proveedor logueado en el sistema tiene y definir la apariencia inical del frontend. Se proporciono los requerimientos exigidos y las decisiones propias de diseño y comportamiento del frontend. \
+**Resultado:** El agente genero las tres paginas en las rutas, con el ingreso para los usuarios del sistema y permitir el acceso dependiendo del rol, ahora los proveedores pueden ver sus facturas y seleccionar las que son elegibles. Definio el estilo basico de la aplicacion \
+**Decisión:** Se acepto gran parte del codigo, solo se requirieron algunos ajustes con respecto al posicionamiento del menu que no tuve en cuenta que el agente agregaria el menu Inicio y ajustar el boton de cerrar sesion que no se ve bien cuando esta en la vista mobile. \
+**Verificación:** Lectura de codigo, prueba manual de la UI y verificacion manual de los datos mostrados.
+
+### 7. [Titulo corto] · [Fecha y hora en orden cronologico]
 **Herramienta:** Claude Code Opus 5.6 \
 **Prompt:**
 ```text

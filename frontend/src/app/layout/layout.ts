@@ -1,0 +1,89 @@
+import { Component, computed, inject, signal } from '@angular/core';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { filter } from 'rxjs';
+import { AuthService } from '../core/auth.service';
+import { MENU } from '../core/menu';
+
+/** Layout de las paginas privadas: barra de titulo, menu lateral por rol y contenido. */
+@Component({
+  selector: 'app-layout',
+  imports: [RouterOutlet, RouterLink, RouterLinkActive],
+  template: `
+    <a class="skip-link" href="#contenido" (click)="focusMain($event)">Saltar al contenido</a>
+
+    <header class="topbar">
+      <div class="topbar__start">
+        <button
+          type="button"
+          class="btn btn--ghost menu-toggle"
+          aria-controls="menu-lateral"
+          [attr.aria-expanded]="menuOpen()"
+          (click)="menuOpen.set(!menuOpen())"
+        >
+          <span aria-hidden="true">☰</span>
+          <span class="visually-hidden">{{ menuOpen() ? 'Cerrar menu' : 'Abrir menu' }}</span>
+        </button>
+        <a routerLink="/" class="brand">ProntoPago</a>
+      </div>
+      <div class="topbar__end">
+        <span class="user-name" title="{{ user()?.username }}">{{ user()?.name }}</span>
+        <button type="button" class="btn btn--secondary" (click)="auth.signOut()">
+          Cerrar sesion
+        </button>
+      </div>
+    </header>
+
+    <div class="shell">
+      <nav
+        id="menu-lateral"
+        class="sidebar"
+        [class.sidebar--open]="menuOpen()"
+        aria-label="Menu principal"
+      >
+        <ul>
+          @for (item of menu(); track item.path) {
+            <li>
+              <a
+                [routerLink]="item.path"
+                routerLinkActive="active"
+                [routerLinkActiveOptions]="{ exact: true }"
+                ariaCurrentWhenActive="page"
+              >
+                {{ item.label }}
+              </a>
+            </li>
+          }
+        </ul>
+      </nav>
+
+      <main id="contenido" class="content" tabindex="-1">
+        <router-outlet />
+      </main>
+    </div>
+  `,
+})
+export class Layout {
+  protected readonly auth = inject(AuthService);
+  protected readonly user = this.auth.user;
+  protected readonly menuOpen = signal(false);
+  protected readonly menu = computed(() => {
+    const role = this.user()?.role;
+    return role ? MENU.filter((item) => item.roles.includes(role)) : [];
+  });
+
+  constructor() {
+    // En mobile el menu se cierra al navegar.
+    inject(Router)
+      .events.pipe(
+        filter((e) => e instanceof NavigationEnd),
+        takeUntilDestroyed(),
+      )
+      .subscribe(() => this.menuOpen.set(false));
+  }
+
+  protected focusMain(event: Event): void {
+    event.preventDefault();
+    document.getElementById('contenido')?.focus();
+  }
+}

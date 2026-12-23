@@ -1,0 +1,4 @@
+{
+  "/signin": { "target": "http://localhost:5000", "secure": false, "changeOrigin": true },
+  "/invoices": { "target": "http://localhost:5000", "secure": false, "changeOrigin": true }
+}
