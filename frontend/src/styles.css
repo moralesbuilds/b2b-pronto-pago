@@ -126,6 +126,16 @@ h1 {
   background: var(--color-primary-soft);
 }
 
+.btn--danger {
+  background: var(--color-surface);
+  color: var(--color-error-text);
+  border-color: var(--color-error-text);
+}
+
+.btn--danger:hover:not(:disabled) {
+  background: var(--color-error-bg);
+}
+
 .btn--ghost {
   background: transparent;
   color: inherit;

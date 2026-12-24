@@ -19,7 +19,8 @@ namespace ProntoPago.Backend.Workers;
 /// RN-15 / RN-17: la referencia de pago se guarda antes del primer POST y nunca cambia. Cada POST se registra como
 /// intento antes de enviarse. Si al tomar el mensaje la negociacion ya estaba en DISBURSING (un intento anterior
 /// pudo haber pagado sin respuesta, o el proceso se reinicio a mitad), primero se consulta GET /pay/{reference} y solo
-/// se vuelve a pagar si tesoreria confirma que no hay pago. Con resultado desconocido nunca pasa a DISBURSEMENT_FAILED.
+/// se vuelve a pagar si tesoreria confirma que no hay pago (404, o REJECTED de un ciclo anterior cuando un operador
+/// reintenta, RF-09). Con resultado desconocido nunca pasa a DISBURSEMENT_FAILED.
 /// </para>
 /// </summary>
 public class DisbursementProcessor(
@@ -160,6 +161,12 @@ public class DisbursementProcessor(
             case PaymentLookupOutcome.Paid:
                 WarnIfPaidMoreThanOnce(start.Reference, lookup.Executions);
                 await CompleteAsync(message, NegotiationEventType.PAYMENT_STATUS_CHECKED, ct);
+                break;
+
+            case PaymentLookupOutcome.Rejected when start.Attempts == 0:
+                // RF-09: un operador reintento tras un rechazo definitivo. Este ciclo aun no envio ningun POST, asi
+                // que el rechazo es de un ciclo anterior y tesoreria confirma que no hubo pago: se paga (RN-15).
+                await PayAsync(message, NegotiationEventType.PAYMENT_STATUS_CHECKED, ct);
                 break;
 
             case PaymentLookupOutcome.Rejected:

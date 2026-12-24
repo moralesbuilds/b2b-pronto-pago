@@ -71,3 +71,14 @@ public record NegotiationEventDetail(
     string Actor,
     DateTimeOffset OccurredAt,
     string CorrelationId);
+
+/// <summary>
+/// RF-09: resultado de una accion del operador sobre una negociacion en DISBURSEMENT_FAILED. <c>Status</c> es el
+/// estado nuevo: DISBURSING al reintentar (el desembolso queda programado, no se espera) o CLOSED al cerrar.
+/// <c>ReleasedAmount</c> solo al cerrar: el cupo liberado (RN-12: la suma del valor de las facturas).
+/// </summary>
+public record NegotiationActionResponse(
+    long NegotiationId,
+    string Status,
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] decimal? ReleasedAmount = null);

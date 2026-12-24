@@ -44,6 +44,7 @@ builder.Services.AddScoped(sp => new BusinessCalendar(sp.GetRequiredService<IOpt
 builder.Services.AddScoped<IdempotencyService>();
 builder.Services.AddScoped<QuoteService>();
 builder.Services.AddScoped<ConfirmQuoteService>();
+builder.Services.AddScoped<DisbursementRecoveryService>();
 
 // RF-10: desembolso asincrono (Disbursement__*). Se valida al iniciar.
 builder.Services.AddOptions<DisbursementOptions>()

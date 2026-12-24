@@ -46,6 +46,13 @@ public static class Endpoints
         // RF-07: cupo del pagador (límite, reservado, utilizado y disponible). Es una lectura: sin Idempotency-Key.
         // RN-19: lo consultan ambos roles; ResolveUserAsync valida al usuario y rechaza cualquier otro rol con 403.
         app.MapGet("/available_quota", GetAvailableQuotaAsync).WithName("GetAvailableQuota").RequireAuthorization();
+
+        // RF-09: el operador reintenta o cierra una negociacion en DISBURSEMENT_FAILED. Escrituras: exigen
+        // Idempotency-Key (RN-18). Solo para operadores (RN-19).
+        app.MapPost("/negotiations/{negotiationId:long}/retry", RetryDisbursementAsync).WithName("RetryDisbursement")
+            .RequireAuthorization();
+        app.MapPost("/negotiations/{negotiationId:long}/close", CloseNegotiationAsync).WithName("CloseNegotiation")
+            .RequireAuthorization();
     }
 
     private const int DefaultPageSize = 20;
@@ -230,6 +237,63 @@ public static class Endpoints
         return await idempotency.ExecuteAsync(request, supplierId,
             token => confirmations.ConfirmAsync(supplierId, negotiationId, correlationId, token, treasurerMode), ct,
             requestContent: $"negotiationId={negotiationId}");
+    }
+
+    /// <summary>
+    /// RF-09: el operador reintenta el desembolso de una negociacion en DISBURSEMENT_FAILED. Responde sin esperar el pago.
+    /// <list type="bullet">
+    /// <item>202: negociacion en DISBURSING y desembolso programado en el outbox (ciclo nuevo de intentos, RN-16).
+    /// La referencia de pago no cambia (RN-15).</item>
+    /// <item>409 "InvalidTransition": la negociacion no esta en DISBURSEMENT_FAILED (RN-13); no se cambia nada.</item>
+    /// <item>404 "NegotiationNotFound": la negociacion no existe.</item>
+    /// <item>400 / 422 de <see cref="IdempotencyService"/>: falta la Idempotency-Key o se reuso con otra solicitud.</item>
+    /// <item>400 "InvalidTreasurerMode": la cabecera X-TREASURER-MODE no es un modo de la tesoreria simulada.</item>
+    /// <item>403 "UnauthorizedUser": quien reintenta no es un operador, exista o no la negociacion. Sin token valido el
+    /// middleware responde 401.</item>
+    /// </list>
+    /// </summary>
+    private static async Task<IResult> RetryDisbursementAsync(
+        long negotiationId, HttpRequest request, ClaimsPrincipal principal, AppDbContext db,
+        IdempotencyService idempotency, DisbursementRecoveryService recovery, CancellationToken ct)
+    {
+        var (operatorId, forbidden) = await ResolveOperatorAsync(principal, db, ct);
+        if (forbidden is not null)
+            return forbidden;
+
+        if (!TreasurerModes.TryParse(request.Headers[TreasurerModes.HeaderName], out var treasurerMode))
+            return Results.BadRequest(new ErrorResponse("InvalidTreasurerMode",
+                $"{TreasurerModes.HeaderName} debe ser uno de: {string.Join(", ", TreasurerModes.Allowed)}"));
+
+        var correlationId = CorrelationIdOf(request);
+
+        // RN-18: la ruta ya identifica la negociacion; la misma clave en otra ruta es otro contenido.
+        return await idempotency.ExecuteAsync(request, operatorId,
+            token => recovery.RetryAsync(negotiationId, correlationId, token, treasurerMode), ct);
+    }
+
+    /// <summary>
+    /// RF-09: el operador cierra una negociacion en DISBURSEMENT_FAILED y libera todo (RN-14).
+    /// <list type="bullet">
+    /// <item>200: negociacion CLOSED, facturas en AVAILABLE y cupo liberado (movimiento RELEASE, RN-20).</item>
+    /// <item>409 "InvalidTransition": la negociacion no esta en DISBURSEMENT_FAILED (RN-13); no se cambia nada.</item>
+    /// <item>404 "NegotiationNotFound": la negociacion no existe.</item>
+    /// <item>400 / 422 de <see cref="IdempotencyService"/>: falta la Idempotency-Key o se reuso con otra solicitud.</item>
+    /// <item>403 "UnauthorizedUser": quien cierra no es un operador, exista o no la negociacion. Sin token valido el
+    /// middleware responde 401.</item>
+    /// </list>
+    /// </summary>
+    private static async Task<IResult> CloseNegotiationAsync(
+        long negotiationId, HttpRequest request, ClaimsPrincipal principal, AppDbContext db,
+        IdempotencyService idempotency, DisbursementRecoveryService recovery, CancellationToken ct)
+    {
+        var (operatorId, forbidden) = await ResolveOperatorAsync(principal, db, ct);
+        if (forbidden is not null)
+            return forbidden;
+
+        var correlationId = CorrelationIdOf(request);
+
+        return await idempotency.ExecuteAsync(request, operatorId,
+            token => recovery.CloseAsync(negotiationId, correlationId, token), ct);
     }
 
     /// <summary>
@@ -472,6 +536,30 @@ public static class Endpoints
         return supplierId is { } id
             ? (id, null)
             : (0, GetUnauthorizedUserResponse("El usuario no esta asociado a un proveedor"));
+    }
+
+    /// <summary>
+    /// RN-19: solo un operador registrado (Users con ese nombre de usuario y rol OPERATOR). Devuelve su Users.Id, que
+    /// identifica sus Idempotency-Key, o un 403 en cualquier otro caso. Se valida antes de buscar la negociacion, asi un
+    /// proveedor recibe el mismo 403 exista o no.
+    /// </summary>
+    private static async Task<(long OperatorId, IResult? Forbidden)> ResolveOperatorAsync(
+        ClaimsPrincipal principal, AppDbContext db, CancellationToken ct)
+    {
+        if (principal.FindFirstValue(AppClaims.Role) != nameof(UserRole.OPERATOR))
+            return (0, GetUnauthorizedUserResponse("Solo un operador puede acceder a esta funcionalidad"));
+
+        var username = principal.Identity?.Name;
+        var operatorId = string.IsNullOrEmpty(username)
+            ? null
+            : await db.Users.AsNoTracking()
+                .Where(u => u.Username == username && u.Role == UserRole.OPERATOR)
+                .Select(u => (long?)u.Id)
+                .SingleOrDefaultAsync(ct);
+
+        return operatorId is { } id
+            ? (id, null)
+            : (0, GetUnauthorizedUserResponse("El usuario no esta registrado como operador"));
     }
 
     private static IResult GetUnauthorizedUserResponse(string message) =>

@@ -320,7 +320,34 @@ Un `BackgroundService` dentro del backend (`backend/src/Workers`) atiende los me
 | `POST /pay` 422 (u otro 4xx) | No reintenta | `DISBURSEMENT_FAILED` |
 | Sin respuesta (tiempo agotado, conexión cortada, otro 5xx) | Registra `PAYMENT_RESULT_UNKNOWN` y consulta `GET /pay/{reference}` antes de volver a pagar: `PAID` → `DISBURSED`, 404 → reintenta, sin respuesta → vuelve a consultar | `DISBURSING` hasta conocer el resultado |
 
-En `DISBURSING` y `DISBURSEMENT_FAILED` el cupo y las facturas siguen reservados (RN-14).
+En `DISBURSING` y `DISBURSEMENT_FAILED` el cupo y las facturas siguen reservados (RN-14). Una negociación en `DISBURSEMENT_FAILED` la resuelve un operador (RF-09).
+
+## Reintentar o cerrar un desembolso fallido (RF-09)
+
+Solo un operador, y solo sobre una negociación en `DISBURSEMENT_FAILED`. Son escrituras: exigen `Idempotency-Key` (un UUID). No llevan cuerpo.
+
+```http
+POST /negotiations/1/retry
+Authorization: Bearer <token de operador>
+Idempotency-Key: 4f1c2a7e-8b3d-4e6f-9a01-2c5d7e9b1f34
+```
+
+- `POST /negotiations/{id}/retry` pasa la negociación a `DISBURSING` y programa un desembolso nuevo (un ciclo nuevo de hasta 3 intentos, RN-16) en la misma transacción. Responde `202` sin esperar el pago y no mueve cupo. La referencia de pago no cambia: el worker consulta `GET /pay/{reference}` antes de pagar, así que si tesorería ya registra el pago pasa a `DISBURSED` sin pagar otra vez (RN-15). Acepta la misma cabecera opcional `X-TREASURER-MODE` que `POST /confirm_quote`.
+- `POST /negotiations/{id}/close` pasa la negociación a `CLOSED`, devuelve sus facturas a `AVAILABLE` y libera el cupo reservado (movimiento `RELEASE`), en una transacción. Responde `200`.
+
+```json
+{ "negotiationId": 1, "status": "DISBURSING" }
+{ "negotiationId": 1, "status": "CLOSED", "releasedAmount": 2500.50 }
+```
+
+| Código HTTP | `code` | Motivo |
+|---|---|---|
+| `409` | `InvalidTransition` | La negociación no está en `DISBURSEMENT_FAILED` (por ejemplo, ya se reintentó o se cerró); no se cambia nada |
+| `404` | `NegotiationNotFound` | La negociación no existe |
+| `422` | `IdempotencyKeyReused` | La clave ya se usó en otra ruta (otra acción u otra negociación) |
+| `400` | `InvalidTreasurerMode` | Solo en `retry`: `X-TREASURER-MODE` no es un modo de la tesorería simulada |
+
+Sin token responde `401`; con un token de proveedor, `403` `UnauthorizedUser`, exista o no la negociación. En el frontend, la lista de negociaciones muestra los botones Reintentar y Cerrar al operador en las filas `DISBURSEMENT_FAILED`; Cerrar pide confirmación porque no se puede deshacer.
 
 ## Lista de negociaciones (RF-05, RF-08)
 
@@ -494,6 +521,9 @@ Lo que el enunciado no define y yo decidi:
 | RN-15 (mensajes repetidos) | No se define qué pasa si hay dos mensajes de desembolso para la misma negociación. | Solo actúa el mensaje pendiente más antiguo de la negociación; los demás se marcan procesados sin efectos (`LastError` empieza con "Sin efectos"). Lo mismo un mensaje cuya negociación no está en `CONFIRMED` ni `DISBURSING`. |
 | RN-16 (qué es un intento) | No se define qué cuenta como intento ni qué es un error temporal. | Cada `POST /pay` cuenta como intento y se registra (`PAYMENT_ATTEMPTED`) antes de enviarlo; las consultas `GET /pay/{reference}` no cuentan. Error temporal: 503, 429 o 408. Rechazo definitivo: 422 u otro 4xx. Esperas: 2 s y luego 4 s (configurables). |
 | RN-17 (resultado desconocido) | No se define qué es "no responde" ni qué hacer si la consulta tampoco responde. | Desconocido: tiempo agotado (10 s), conexión cortada o un 5xx distinto de 503. Antes de reintentar se consulta `GET /pay/{reference}`; un 404 se toma como "no se pagó". Si la consulta tampoco responde, la negociación sigue en `DISBURSING` y se vuelve a consultar cada 5 s, sin límite: nunca pasa a `DISBURSEMENT_FAILED` con un resultado desconocido. Si al tercer intento el resultado queda desconocido y la consulta responde 404, pasa a `DISBURSEMENT_FAILED`. |
+| RF-09 (acciones del operador) | No se definen las rutas, las respuestas ni qué pasa con dos acciones a la vez. | `POST /negotiations/{id}/retry` (202, no espera el pago) y `POST /negotiations/{id}/close` (200), solo para operadores; un proveedor recibe 403 exista o no la negociación. El estado cambia con un `UPDATE` condicional desde `DISBURSEMENT_FAILED`: de dos acciones a la vez solo una gana y la otra recibe 409 `InvalidTransition` (el mismo código que al confirmar una negociación que no está en `QUOTED`). Reintentar acepta `X-TREASURER-MODE` para poder reproducir un reintento exitoso después de un rechazo. |
+| RF-09 / RN-15 (reintento tras un rechazo) | Tesorería responde `REJECTED` en `GET /pay/{reference}` para una referencia rechazada, y la referencia no cambia al reintentar. | En un ciclo nuevo abierto por el operador (mensaje sin intentos), `REJECTED` se toma como "no se pagó" y se paga con la misma referencia. Con un intento ya enviado en el ciclo, `REJECTED` sigue siendo un rechazo definitivo. |
+| RF-09 / RN-18 (clave en el frontend) | No se define cuándo cambia la clave de Reintentar y Cerrar. | Una clave por acción y negociación, creada antes del primer envío y guardada en memoria. Ante falla de red, 5xx o 401 se conserva; ante el éxito o un rechazo de negocio se descarta. |
 | RN-13 (reintentos agotados) | `DISBURSEMENT_FAILED` "por reintentos agotados", pero un intento puede quedar desconocido. | Pasa a `DISBURSEMENT_FAILED` solo cuando el resultado es conocido: el último intento fue un error temporal, o tesorería confirma que no hay pago (404). |
 | RN-20 (eventos del desembolso) | No se define qué se registra durante el desembolso además de los cambios de estado. | Cada intento (`PAYMENT_ATTEMPTED`), error temporal (`PAYMENT_TRANSIENT_ERROR`), resultado desconocido (`PAYMENT_RESULT_UNKNOWN`) y consulta respondida (`PAYMENT_STATUS_CHECKED`) queda en `NegotiationEvents` con estado anterior y nuevo `DISBURSING`, actor `SYSTEM` y la correlación de la confirmación. Una consulta sin respuesta solo queda en los logs y en `OutboxMessages.LastError`, para no llenar la línea de tiempo si tesorería pasa mucho tiempo caída. Los eventos usan el reloj del negocio, como la cotización y la confirmación. |
 | RF-10 (`X-TREASURER-MODE`) | No se define cómo elegir el comportamiento de la tesorería por escenario. | `POST /confirm_quote` acepta la cabecera, la guarda en `OutboxMessages.TreasurerMode` y el worker la reenvía a tesorería. No forma parte del contenido que compara la idempotencia: repetir la clave con otro modo devuelve la respuesta guardada. |
@@ -540,7 +570,9 @@ Lo que el enunciado no define y yo decidi:
 ## Limitaciones
  
 - RN-18: en `POST /quote_invoices` la idempotencia compara método y ruta, no el cuerpo. Repetir una clave con otras facturas devuelve la cotización anterior en lugar de un error. `POST /confirm_quote` sí compara su contenido (`negotiationId`).
-- RF-10: todavía no hay un endpoint para que el operador reintente (`DISBURSEMENT_FAILED → DISBURSING`) o cierre una negociación fallida; queda en `DISBURSEMENT_FAILED` con el cupo y las facturas reservados. Ese reintento debe agregar un mensaje nuevo al outbox (un ciclo nuevo de 3 intentos) y conservar la referencia.
+- RF-09: en un ciclo abierto por el operador después de un rechazo, si un intento queda con resultado desconocido y tesorería no lo registró, la consulta responde `REJECTED` (el rechazo anterior) y la negociación vuelve a `DISBURSEMENT_FAILED` aunque queden intentos. Es seguro (no paga dos veces) y el operador puede reintentar de nuevo.
+- RF-09: en el frontend la clave de Reintentar y Cerrar vive en memoria y se pierde al recargar. No hay doble efecto: la segunda acción encuentra la negociación en otro estado y recibe 409, pero el operador ve ese error en lugar de la respuesta original.
+- RF-09: el evento y el movimiento del operador registran el rol (`OPERATOR`) como actor, no el usuario concreto, igual que los del proveedor.
 - RN-15: el pago único depende de que la reserva del mensaje (`Disbursement:LockDuration`, 60 s) no venza durante una consulta y un pago (hasta 2 × `RequestTimeout`, 20 s); el backend no inicia si no la supera 3 veces. Si un proceso se congelara más que eso en medio de un POST, otro podría consultar antes de que tesorería registre el pago y pagar de nuevo. Tesorería no deduplica por referencia, así que no hay una segunda barrera.
 - RN-17: un 404 de `GET /pay/{reference}` se toma como "no se pagó". Con una tesorería real que tardara en registrar un pago más que el tiempo de espera más la espera entre intentos, el reintento podría pagar dos veces.
 - `OutboxMessages.LockedUntil` es una columna de texto (ISO 8601 UTC) y se compara con `::timestamptz`; no tiene índice ni tipo de fecha. Tampoco hay un índice sobre los mensajes pendientes (`ProcessedAt IS NULL`, `NextAttemptAt`): con una cola grande la consulta que toma mensajes recorre la tabla.
@@ -556,7 +588,7 @@ Lo que el enunciado no define y yo decidi:
 - RF-F5: el polling cada 3 segundos sigue corriendo aunque la pestaña esté en segundo plano, y en la lista mueve una página aunque todas sus negociaciones estén en estados finales. Con muchos usuarios conviene pausarlo con la pestaña oculta o pasar a notificaciones del servidor (SSE/WebSocket).
 - RN-20: `NegotiationEvents` solo recibe inserciones desde el código, pero la base todavía no impide `UPDATE` ni `DELETE` sobre la tabla.
 - RF-07: `GET /available_quota` asume un solo pagador; con varios devuelve solo el primero por `Id`.
-- RF-F6: la barra de cupo se refresca al entrar, al confirmar y con el botón Reintentar tras un error; no se actualiza sola si el cupo cambia por otra sesión o por el desembolso.
+- RF-F6: la barra de cupo se refresca al entrar, al confirmar, al cerrar una negociación (RF-09) y con el botón Reintentar tras un error; no se actualiza sola si el cupo cambia por otra sesión o por el desembolso.
 - El worker de desembolsos y el API estan agrupados en un solo backend; no requiere otro comando de inicio ni un servicio de mensajeria pero si el backend falla, ambos componentes estaran fuera de servicio.
 
 ## Problemas frecuentes

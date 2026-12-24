@@ -759,7 +759,38 @@ Decisiones mías:
 **Decisión:** Se acepto las modificaciones del endpoint GET /negotiations, los cambios en la UI para los operadores con el nuevo dropdown, y se modifico reduccion de la cantidad de pruebas de integracion para no acaparar el tiempo de ejecucion de la pruebas. \
 **Verificación:** Prueba manual desde la UI, lectura del codigo, ejecucion de pruebas automaticas.
 
-### 20. [Titulo corto] · [Fecha y hora en orden cronologico]
+### 20. Reintentar o cerrar desembolsos fallidos · 2026-12-24 7:00 AM
+**Herramienta:** Claude Code Opus 5.6 \
+**Prompt:**
+```text
+Implementar dos nuevas acciones para operadores para reintentar o cerrar negociaciones con desembolsos fallido.
+
+Requerimientos:
+- RF-09: Operador: reintentar o cerrar una DISBURSEMENT_FAILED.
+
+Reglas de negocio:
+- RN-13 (parte): DISBURSEMENT_FAILED → DISBURSING (operador reintenta) y DISBURSEMENT_FAILED → CLOSED (operador cierra). Las demás se rechazan sin cambiar nada.
+- RN-14 (parte): En DISBURSING y DISBURSEMENT_FAILED el cupo y las facturas siguen reservados. En CLOSED se libera todo.
+- RN-15: El pago de una negociación ocurre como máximo una vez, aunque haya reintentos.
+- RN-16: Hasta 3 intentos por ciclo, con espera creciente. Un rechazo definitivo no se reintenta (automáticamente).
+- RN-18: Toda escritura exige Idempotency-Key. Misma clave y mismo contenido: misma respuesta, sin efectos nuevos. Misma clave y otro contenido: error. Sin clave: error.
+- RN-19: JWT obligatorio. El backend decide la autorización.
+- RN-20: Cada cambio de estado y cada movimiento de cupo deja un registro inalterable: quién, cuándo, de qué a qué estado y un identificador de correlación.
+
+Decisiones mías:
+- POST /negotiations/{id}/retry y POST /negotiations/{id}/close, solo para OPERATOR. SUPPLIER recibe 403, exista o no la negociación.
+- Reintentar: pasa a DISBURSING e inserta un mensaje nuevo en el outbox (attempts = 0), en una transacción. Responde sin esperar el pago. No hay movimiento de cupo.
+- Cerrar: pasa a CLOSED, facturas a AVAILABLE, libera el cupo y registra RELEASE, en una transacción.
+- El estado cambia con UPDATE condicional (WHERE status = 'DISBURSEMENT_FAILED'). Si no afecta filas: TRANSITION_NOT_ALLOWED.
+- La referencia de pago no cambia.
+- Frontend: "Reintentar" y "Cerrar" son acciones que aparecen en la tabla de negociaciones para operadores.
+```
+**Objetivo y contexto:** Se quiere implementar las acciones de reintentar o cerrar negociaciones que tienen desembolsos fallidos y que este disponible solo para operadores. Se proveyo los requerimientos, las reglas de negocio, y las decisiones mias. \
+**Resultado:** [Qué le devolvió.] \
+**Decisión:** [Qué aceptó, qué modificó y qué descartó, y por qué.] \
+**Verificación:** [Prueba, lectura, ejecución, revisión de seguridad.]
+
+### 21. [Titulo corto] · [Fecha y hora en orden cronologico]
 **Herramienta:** Claude Code Opus 5.6 \
 **Prompt:**
 ```text

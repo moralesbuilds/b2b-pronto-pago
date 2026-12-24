@@ -3,7 +3,7 @@ import { HttpClient } from '@angular/common/http';
 import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
-import { Subject, catchError, exhaustMap, map, merge, of, switchMap, timer } from 'rxjs';
+import { Subject, catchError, exhaustMap, finalize, map, merge, of, switchMap, timer } from 'rxjs';
 import {
   NegotiationItem,
   NegotiationListResponse,
@@ -12,6 +12,7 @@ import {
 } from '../core/api';
 import { AuthService } from '../core/auth.service';
 import { ConfirmService } from '../core/confirm.service';
+import { RecoveryAction, RecoveryService } from '../core/recovery.service';
 import {
   ALL_STATUSES,
   POLL_INTERVAL_MS,
@@ -32,7 +33,7 @@ interface Query {
 
 type Result = { ok: true; res: NegotiationListResponse } | { ok: false; message: string };
 
-/** Resultado de la ultima confirmacion hecha desde la lista. */
+/** Resultado de la ultima accion (confirmar, reintentar o cerrar) hecha desde la lista. */
 interface Notice {
   ok: boolean;
   message: string;
@@ -43,6 +44,7 @@ interface Notice {
  * backend, RN-19). Se consulta cada {@link POLL_INTERVAL_MS} ms para reflejar los cambios de estado sin recargar.
  * RF-F4: un proveedor confirma desde aqui una negociacion en QUOTED.
  * RF-08: un operador filtra por estado; el backend filtra antes de paginar.
+ * RF-09: un operador reintenta el desembolso o cierra una negociacion en DISBURSEMENT_FAILED.
  */
 @Component({
   selector: 'app-negotiations',
@@ -159,6 +161,26 @@ interface Notice {
                           {{ isConfirming(item) ? 'Confirmando…' : 'Confirmar' }}
                         </button>
                       }
+                      @if (canRecover(item)) {
+                        <button
+                          type="button"
+                          class="btn btn--primary btn--small"
+                          [disabled]="isRecovering(item)"
+                          [attr.aria-label]="'Reintentar el desembolso de la negociación ' + item.id"
+                          (click)="recover('retry', item)"
+                        >
+                          {{ runningAction(item) === 'retry' ? 'Reintentando…' : 'Reintentar' }}
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn--danger btn--small"
+                          [disabled]="isRecovering(item)"
+                          [attr.aria-label]="'Cerrar la negociación ' + item.id"
+                          (click)="recover('close', item)"
+                        >
+                          {{ runningAction(item) === 'close' ? 'Cerrando…' : 'Cerrar' }}
+                        </button>
+                      }
                       <a
                         class="btn btn--secondary btn--small"
                         [routerLink]="['/negociaciones', item.id]"
@@ -216,6 +238,9 @@ export class Negotiations {
   private readonly http = inject(HttpClient);
   private readonly auth = inject(AuthService);
   private readonly confirmations = inject(ConfirmService);
+  private readonly recovery = inject(RecoveryService);
+  /** Accion en curso por negociacion, para el texto del boton. */
+  private readonly running = signal<ReadonlyMap<number, RecoveryAction>>(new Map());
   private readonly destroyRef = inject(DestroyRef);
   /** Pide una consulta inmediata (tras confirmar) sin esperar el siguiente intervalo. */
   private readonly refresh$ = new Subject<void>();
@@ -236,6 +261,7 @@ export class Negotiations {
   protected readonly announcement = computed(() => {
     if (this.confirmations.pending().size > 0 && this.isSupplier())
       return 'Confirmando la negociación';
+    if (this.recovery.pending().size > 0 && this.isOperator()) return 'Procesando la negociación';
     const notice = this.notice();
     if (notice?.ok) return notice.message;
     const res = this.response();
@@ -300,6 +326,58 @@ export class Negotiations {
         });
         this.refresh$.next();
       });
+  }
+
+  /** RF-09: solo un operador y solo en DISBURSEMENT_FAILED (RN-13); el backend vuelve a validar ambas cosas. */
+  protected canRecover(item: NegotiationItem): boolean {
+    return this.isOperator() && item.status === 'DISBURSEMENT_FAILED';
+  }
+
+  protected isRecovering(item: NegotiationItem): boolean {
+    return this.recovery.pending().has(item.id);
+  }
+
+  protected runningAction(item: NegotiationItem): RecoveryAction | undefined {
+    return this.running().get(item.id);
+  }
+
+  /**
+   * RF-09: reintentar o cerrar. Cerrar libera el cupo y las facturas y no se puede deshacer: se pide confirmacion.
+   * Los dos botones quedan deshabilitados mientras la solicitud esta en curso; al terminar se refresca la lista.
+   */
+  protected recover(action: RecoveryAction, item: NegotiationItem): void {
+    if (!this.canRecover(item) || this.isRecovering(item)) return;
+    if (
+      action === 'close' &&
+      !window.confirm(
+        `¿Cerrar la negociación #${item.id}? Se liberarán el cupo y las facturas y no se podrá reintentar el desembolso.`,
+      )
+    )
+      return;
+    this.notice.set(null);
+    this.setRunning(item.id, action);
+    this.recovery
+      .run(action, item.id)
+      .pipe(
+        finalize(() => this.setRunning(item.id, null)),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((outcome) => {
+        this.notice.set({
+          ok: outcome.kind === 'ok',
+          message: `Negociación #${item.id}: ${this.recovery.message(action, outcome)}`,
+        });
+        this.refresh$.next();
+      });
+  }
+
+  private setRunning(id: number, action: RecoveryAction | null): void {
+    this.running.update((current) => {
+      const next = new Map(current);
+      if (action) next.set(id, action);
+      else next.delete(id);
+      return next;
+    });
   }
 
   protected goTo(page: number): void {

@@ -285,4 +285,119 @@ describe('Negotiations: lista (RF-F5)', () => {
       expect(el.querySelector('[role="alert"]')!.textContent).toContain('Cupo insuficiente');
     });
   });
+
+  describe('reintentar y cerrar un desembolso fallido (RF-09)', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it('solo un operador ve las acciones, y solo en DISBURSEMENT_FAILED', () => {
+      setup('SUPPLIER');
+      expectList(1, 20).flush(page([item(7, 'DISBURSEMENT_FAILED')]));
+      render();
+      expect(button('Reintentar')).toBeUndefined();
+      expect(button('Cerrar')).toBeUndefined();
+
+      fixture.destroy();
+      TestBed.resetTestingModule();
+      setup('OPERATOR');
+      expectList(1, 20).flush(page([item(7, 'DISBURSEMENT_FAILED'), item(8, 'DISBURSING')]));
+      render();
+      const rows = el.querySelectorAll('tbody tr');
+      const labels = (row: Element) =>
+        Array.from(row.querySelectorAll('button')).map((b) => b.textContent!.trim());
+      expect(labels(rows[0])).toEqual(['Reintentar', 'Cerrar']);
+      expect(labels(rows[1])).toEqual([]);
+    });
+
+    it('reintenta con Idempotency-Key, deshabilita las acciones y refresca la lista', () => {
+      setup('OPERATOR');
+      expectList(1, 20).flush(page([item(7, 'DISBURSEMENT_FAILED')]));
+      render();
+
+      button('Reintentar').click();
+      render();
+      expect(button('Reintentando…').disabled).toBe(true);
+      expect(button('Cerrar').disabled).toBe(true);
+
+      const req = http.expectOne('/negotiations/7/retry');
+      expect(req.request.method).toBe('POST');
+      expect(req.request.headers.get('Idempotency-Key')).toBeTruthy();
+      req.flush(
+        { negotiationId: 7, status: 'DISBURSING' },
+        { status: 202, statusText: 'Accepted' },
+      );
+      expectList(1, 20).flush(page([item(7, 'DISBURSING')]));
+      render();
+
+      expect(el.querySelector('.banner--success')!.textContent).toContain('Desembolso reintentado');
+      expect(el.querySelector('tbody')!.textContent).toContain('En desembolso');
+      expect(button('Reintentar')).toBeUndefined();
+    });
+
+    it('pide confirmacion antes de cerrar y no envia nada si se cancela', () => {
+      setup('OPERATOR');
+      expectList(1, 20).flush(page([item(7, 'DISBURSEMENT_FAILED')]));
+      render();
+      const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+
+      button('Cerrar').click();
+
+      expect(ask).toHaveBeenCalledOnce();
+      http.expectNone('/negotiations/7/close');
+    });
+
+    it('cierra tras confirmar y muestra el resultado', () => {
+      setup('OPERATOR');
+      expectList(1, 20).flush(page([item(7, 'DISBURSEMENT_FAILED')]));
+      render();
+      vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+      button('Cerrar').click();
+      http
+        .expectOne('/negotiations/7/close')
+        .flush({ negotiationId: 7, status: 'CLOSED', releasedAmount: 2500.5 });
+      expectList(1, 20).flush(page([item(7, 'CLOSED')]));
+      render();
+
+      expect(el.querySelector('.banner--success')!.textContent).toContain('Negociación cerrada');
+      expect(el.querySelector('tbody')!.textContent).toContain('Cerrado');
+    });
+
+    it('ante una falla de red repite la accion con la misma clave', () => {
+      setup('OPERATOR');
+      expectList(1, 20).flush(page([item(7, 'DISBURSEMENT_FAILED')]));
+      render();
+
+      button('Reintentar').click();
+      const first = http.expectOne('/negotiations/7/retry');
+      const key = first.request.headers.get('Idempotency-Key');
+      first.error(new ProgressEvent('error'));
+      expectList(1, 20).flush(page([item(7, 'DISBURSEMENT_FAILED')]));
+      render();
+      expect(el.querySelector('[role="alert"]')!.textContent).toContain('no se duplicará');
+
+      button('Reintentar').click();
+      const second = http.expectOne('/negotiations/7/retry');
+      expect(second.request.headers.get('Idempotency-Key')).toBe(key);
+      second.flush({ negotiationId: 7, status: 'DISBURSING' }, { status: 202, statusText: 'Accepted' });
+      expectList(1, 20).flush(page([item(7, 'DISBURSING')]));
+    });
+
+    it('muestra el rechazo del backend', () => {
+      setup('OPERATOR');
+      expectList(1, 20).flush(page([item(7, 'DISBURSEMENT_FAILED')]));
+      render();
+
+      button('Reintentar').click();
+      http
+        .expectOne('/negotiations/7/retry')
+        .flush(
+          { code: 'InvalidTransition', message: 'La negociacion esta en CLOSED y no se puede reintentar' },
+          { status: 409, statusText: 'Conflict' },
+        );
+      expectList(1, 20).flush(page([item(7, 'CLOSED')]));
+      render();
+
+      expect(el.querySelector('[role="alert"]')!.textContent).toContain('no se puede reintentar');
+    });
+  });
 });

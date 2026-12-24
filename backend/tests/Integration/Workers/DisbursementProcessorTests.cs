@@ -213,6 +213,69 @@ public class DisbursementProcessorTests(ProntoPagoWebApplicationFactory factory)
     }
 
     [Fact]
+    public async Task OperatorRetryAfterRejection_ChecksStatusAndPaysOnceWithSameReference()
+    {
+        var negotiationId = await QuoteAndConfirmAsync();
+        _treasurer.Script.Enqueue(Treasury.Reject);
+        await RunUntilIdleAsync();
+        await AssertStatusAsync(negotiationId, NegotiationStatus.DISBURSEMENT_FAILED);
+
+        // RF-09: el operador reintenta; el siguiente POST se paga.
+        Assert.Equal(HttpStatusCode.Accepted, (await OperatorRetryAsync(negotiationId)).StatusCode);
+        await RunUntilIdleAsync();
+
+        // RN-15: misma referencia y un solo pago. Antes de pagar se consulto (REJECTED del ciclo anterior).
+        Assert.Equal(2, _treasurer.Payments.Count);
+        Assert.Single(_treasurer.Payments.Select(p => p.Reference).Distinct());
+        Assert.Single(_treasurer.Lookups);
+        Assert.Equal(1, _treasurer.Executions.Values.Single());
+        await AssertStatusAsync(negotiationId, NegotiationStatus.DISBURSED);
+        await WithDbAsync(async db =>
+        {
+            var payer = await db.Payers.AsNoTracking().SingleAsync();
+            Assert.Equal((0m, 2006.00m), (payer.ReservedQuota, payer.UsedQuota));
+            Assert.Equal(2, await db.OutboxMessages.CountAsync(m => m.ProcessedAt != null));
+        });
+    }
+
+    [Fact]
+    public async Task OperatorRetryAfterExhaustedRetries_GetsANewCycleOfThreeAttempts()
+    {
+        var negotiationId = await QuoteAndConfirmAsync();
+        for (var i = 0; i < 6; i++)
+            _treasurer.Script.Enqueue(Treasury.Transient);
+        await RunUntilIdleAsync();
+        await AssertStatusAsync(negotiationId, NegotiationStatus.DISBURSEMENT_FAILED);
+
+        Assert.Equal(HttpStatusCode.Accepted, (await OperatorRetryAsync(negotiationId)).StatusCode);
+        await RunUntilIdleAsync();
+
+        // RN-16: hasta 3 intentos por ciclo; el reintento del operador abre un ciclo nuevo.
+        Assert.Equal(6, _treasurer.Payments.Count);
+        await AssertStatusAsync(negotiationId, NegotiationStatus.DISBURSEMENT_FAILED);
+        await AssertReservationKeptAsync();
+    }
+
+    [Fact]
+    public async Task OperatorRetryWhenTreasurerAlreadyPaid_DisbursesWithoutPayingAgain()
+    {
+        var negotiationId = await QuoteAndConfirmAsync();
+        _treasurer.Script.Enqueue(Treasury.Reject);
+        await RunUntilIdleAsync();
+        // Tesoreria registra un pago de la referencia aunque el proceso vio el rechazo (p. ej. conciliacion tardia).
+        var reference = _treasurer.Payments.Single().Reference;
+        _treasurer.Executions[reference] = 1;
+
+        Assert.Equal(HttpStatusCode.Accepted, (await OperatorRetryAsync(negotiationId)).StatusCode);
+        await RunUntilIdleAsync();
+
+        // RN-15: la consulta encuentra el pago y no se envia otro POST.
+        Assert.Single(_treasurer.Payments);
+        Assert.Equal(1, _treasurer.Executions[reference]);
+        await AssertStatusAsync(negotiationId, NegotiationStatus.DISBURSED);
+    }
+
+    [Fact]
     public async Task PaidWithoutResponse_ChecksStatusBeforeRetryingAndPaysOnce()
     {
         var negotiationId = await QuoteAndConfirmAsync();
@@ -465,6 +528,15 @@ public class DisbursementProcessorTests(ProntoPagoWebApplicationFactory factory)
         var negotiationId = await QuoteAsync();
         Assert.Equal(HttpStatusCode.Accepted, (await ConfirmAsync(negotiationId)).StatusCode);
         return negotiationId;
+    }
+
+    /// <summary>RF-09: reintento del operador. Deja la sesion como operador.</summary>
+    private async Task<HttpResponseMessage> OperatorRetryAsync(long negotiationId)
+    {
+        await SignInAsync("operador@demo.test");
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/negotiations/{negotiationId}/retry");
+        request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        return await Client.SendAsync(request);
     }
 
     private async Task WithDbAsync(Func<AppDbContext, Task> action)

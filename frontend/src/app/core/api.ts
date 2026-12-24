@@ -188,3 +188,14 @@ export interface AvailableQuota {
   used: string;
   available: string;
 }
+
+/**
+ * POST /negotiations/{id}/retry (202) y POST /negotiations/{id}/close (200), solo para operadores (RF-09).
+ * `status` es el estado nuevo: DISBURSING al reintentar o CLOSED al cerrar. `releasedAmount` solo al cerrar:
+ * el cupo liberado (RN-12: suma del valor de las facturas).
+ */
+export interface NegotiationActionResponse {
+  negotiationId: number;
+  status: NegotiationStatus;
+  releasedAmount?: number;
+}
