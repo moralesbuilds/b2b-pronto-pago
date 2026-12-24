@@ -40,6 +40,10 @@ public static class Endpoints
         // RF-04: detalle de una negociacion con su línea de tiempo de estados (RN-20).
         app.MapGet("/negotiations/{negotiationId:long}", GetNegotiationAsync).WithName("GetNegotiation")
             .RequireAuthorization();
+
+        // RF-07: cupo del pagador (límite, reservado, utilizado y disponible). Es una lectura: sin Idempotency-Key.
+        // RN-19: lo consultan ambos roles; ResolveUserAsync valida al usuario y rechaza cualquier otro rol con 403.
+        app.MapGet("/available_quota", GetAvailableQuotaAsync).WithName("GetAvailableQuota").RequireAuthorization();
     }
 
     private const int DefaultPageSize = 20;
@@ -233,23 +237,20 @@ public static class Endpoints
     /// <list type="bullet">
     /// <item>200 con la página pedida; una página después de la última viene sin elementos.</item>
     /// <item>400 "InvalidPagination": page no es un entero desde 1 o pageSize no es un entero de 1 a 100.</item>
-    /// <item>403 "UnauthorizedUser": el usuario no es operador ni un proveedor válido. Sin token válido el middleware responde 401.</item>
+    /// <item>403 "UnauthorizedUser": el usuario del token no es un operador ni un proveedor registrado. Sin token válido el middleware responde 401.</item>
     /// </list>
     /// </summary>
     private static async Task<IResult> ListNegotiationsAsync(
         ClaimsPrincipal principal, AppDbContext db, IBusinessClock clock, string? page, string? pageSize,
         CancellationToken ct)
     {
+        var (supplierId, forbidden) = await ResolveUserAsync(principal, db, ct);
+        if (forbidden is not null)
+            return forbidden;
+
         var query = db.Negotiations.AsNoTracking();
-
-        if (principal.FindFirstValue(AppClaims.Role) == nameof(UserRole.SUPPLIER))
-        {
-            var (supplierId, forbidden) = await ResolveSupplierAsync(principal, db, ct);
-            if (forbidden is not null)
-                return forbidden;
-
+        if (supplierId is not null)
             query = query.Where(n => n.SupplierId == supplierId);
-        }
 
         // Se leen como texto para responder con ErrorResponse (y no con el 400 vacio del enlace de parametros).
         if (!TryParsePositive(page, 1, out var pageNumber) ||
@@ -293,22 +294,19 @@ public static class Endpoints
     /// <list type="bullet">
     /// <item>200 con el detalle. Un operador puede consultar cualquier negociacion; un proveedor solo las suyas (RN-19).</item>
     /// <item>404 "NegotiationNotFound": no existe o es de otro proveedor (misma respuesta en ambos casos).</item>
-    /// <item>403 "UnauthorizedUser": el usuario no es operador ni un proveedor válido. Sin token válido el middleware responde 401.</item>
+    /// <item>403 "UnauthorizedUser": el usuario del token no es un operador ni un proveedor registrado. Sin token válido el middleware responde 401.</item>
     /// </list>
     /// </summary>
     private static async Task<IResult> GetNegotiationAsync(
         long negotiationId, ClaimsPrincipal principal, AppDbContext db, IBusinessClock clock, CancellationToken ct)
     {
+        var (supplierId, forbidden) = await ResolveUserAsync(principal, db, ct);
+        if (forbidden is not null)
+            return forbidden;
+
         var query = db.Negotiations.AsNoTracking().Where(n => n.Id == negotiationId);
-
-        if (principal.FindFirstValue(AppClaims.Role) == nameof(UserRole.SUPPLIER))
-        {
-            var (supplierId, forbidden) = await ResolveSupplierAsync(principal, db, ct);
-            if (forbidden is not null)
-                return forbidden;
-
+        if (supplierId is not null)
             query = query.Where(n => n.SupplierId == supplierId);
-        }
 
         var negotiation = await query
             .Include(n => n.Invoices.OrderBy(ni => ni.InvoiceId)).ThenInclude(ni => ni.Invoice)
@@ -342,6 +340,43 @@ public static class Endpoints
     }
 
     /// <summary>
+    /// RF-07: cupo del unico pagador del sistema (el primero por Id). Proveedor y operador ven los mismos totales del
+    /// pagador, sin detalle por proveedor (RN-19). Los montos se formatean en el backend con 2 decimales (RN-01) y el
+    /// disponible es limite − reservado − utilizado, nunca negativo (RN-12).
+    /// <list type="bullet">
+    /// <item>200 con el cupo.</item>
+    /// <item>404 "PayerNotFound": no hay pagadores registrados.</item>
+    /// <item>403 "UnauthorizedUser": el usuario del token no es un operador ni un proveedor registrado. Sin token valido el middleware responde 401.</item>
+    /// </list>
+    /// </summary>
+    private static async Task<IResult> GetAvailableQuotaAsync(
+        ClaimsPrincipal principal, AppDbContext db, CancellationToken ct)
+    {
+        var (_, forbidden) = await ResolveUserAsync(principal, db, ct);
+        if (forbidden is not null)
+            return forbidden;
+
+        var payer = await db.Payers.AsNoTracking().OrderBy(p => p.Id).FirstOrDefaultAsync(ct);
+        if (payer is null)
+            return Results.NotFound(new ErrorResponse("PayerNotFound", "No hay un pagador registrado"));
+
+        var available = Math.Max(0m, payer.LimitQuota - payer.ReservedQuota - payer.UsedQuota);
+
+        return Results.Ok(new AvailableQuotaResponse(
+            payer.Code,
+            Money(payer.LimitQuota),
+            Money(payer.ReservedQuota),
+            Money(payer.UsedQuota),
+            Money(available)));
+    }
+
+    /// <summary>
+    /// RN-01: USD con 2 decimales, punto decimal y sin separador de miles (p. ej. "50000.00").
+    /// </summary>
+    private static string Money(decimal amount) =>
+        QuoteCalculator.RoundMoney(amount).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>
     /// Sin valor (o en blanco) toma <paramref name="defaultValue"/>; si no, exige un entero mayor que 0.
     /// </summary>
     private static bool TryParsePositive(string? raw, int defaultValue, out int value)
@@ -354,6 +389,33 @@ public static class Endpoints
 
         return int.TryParse(raw, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
             out value) && value > 0;
+    }
+
+    /// <summary>
+    /// RN-19: valida al usuario del token en los endpoints que comparten ambos roles. Un proveedor se resuelve con
+    /// <see cref="ResolveSupplierAsync"/> y devuelve su Users.Id para filtrar lo suyo. Un operador debe existir en
+    /// Users con ese nombre de usuario y rol OPERATOR; devuelve SupplierId nulo (ve todo). Cualquier otro caso: 403.
+    /// </summary>
+    private static async Task<(long? SupplierId, IResult? Forbidden)> ResolveUserAsync(
+        ClaimsPrincipal principal, AppDbContext db, CancellationToken ct)
+    {
+        switch (principal.FindFirstValue(AppClaims.Role))
+        {
+            case nameof(UserRole.SUPPLIER):
+                var (supplierId, forbidden) = await ResolveSupplierAsync(principal, db, ct);
+                return forbidden is null ? (supplierId, null) : (null, forbidden);
+
+            case nameof(UserRole.OPERATOR):
+                var username = principal.Identity?.Name;
+                var isOperator = !string.IsNullOrEmpty(username) && await db.Users.AsNoTracking()
+                    .AnyAsync(u => u.Username == username && u.Role == UserRole.OPERATOR, ct);
+                return isOperator
+                    ? (null, null)
+                    : (null, GetUnauthorizedUserResponse("El usuario no esta registrado como operador"));
+
+            default:
+                return (null, GetUnauthorizedUserResponse("El usuario no tiene un rol valido"));
+        }
     }
 
     /// <summary>

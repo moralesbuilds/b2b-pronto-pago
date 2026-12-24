@@ -651,7 +651,50 @@ Decisiones mias:
 **Decisión:** Se acepto los cambios despues de probarlos \
 **Verificación:** Prueba manual con diferentes usuarios y diferentes roles, lectura de codigo y ejecucion de pruebas automaticas.
 
-### 17. [Titulo corto] · [Fecha y hora en orden cronologico]
+### 17. Cupo disponible visible · 2026-12-24 04:45 AM
+**Herramienta:** Claude Code Opus 5.6 \
+**Prompt:**
+```text
+Mostrar el cupo disponible en el flujo
+
+Requerimientos:
+- RF-07: Consultar el cupo: límite, reservado, utilizado, disponible.
+- RF-F6: Cupo disponible visible en el flujo.
+
+Reglas de negocio:
+- RN-01 (parte): Solo USD, 2 decimales, aritmética decimal exacta.
+- RN-12: El cupo reservado es la suma del valor de las facturas (no del neto).
+  Disponible = límite − reservado − utilizado, y nunca es negativo, ni con muchas
+  confirmaciones simultáneas.
+- RN-14: En CONFIRMED, DISBURSING y DISBURSEMENT_FAILED el cupo sigue reservado. En
+  DISBURSED pasa a utilizado. En CANCELLED, CLOSED y EXPIRED se libera.
+- RN-19: JWT obligatorio. Un proveedor solo ve lo suyo. El backend decide la autorización.
+
+Requisito de la interfaz:
+- El frontend muestra lo que calcula el backend y no recalcula dinero.
+
+Decisiones mias:
+- Supuesto:  No indica qué rol consulta el cupo, Ambos roles ven los totales del pagador, sin detalle de otros proveedores
+- Es un GET: no exige Idempotency-Key.
+- Nombrar el endpoint GET /available_quota y retornar la respuesta con este formato
+{
+  "payerId": "P-###",
+  "limit": "00000.00",
+  "reserved": "00000.00",
+  "used": "0.00",
+  "available": "00000.00"
+}
+- Mostrar los datos en una barra fija debajo de la barra de titulo como parte del layout.
+- En los modales tambien incluir la misma barra debajo del titulo.
+- Confirmar una cotizacion refresca la barra.
+- Muestra los campos segun el espacio disponible, lo que no quepa lo mueve a una seccion collapsable, priorizar el campo de cupo disponible
+```
+**Objetivo y contexto:** Implementar la funcionalidad completa para mostrar el cupo disponible en cualquier parte de la aplicacion, implementar funcionalidades del backend y del frontend en un solo prompt, se proveeyo los requerimientos, las reglas de negocio asociadas, ejemplos de responses y decisiones mias. \
+**Resultado:** El agente implemento el nuevo endpoint y la barra de cupo disponible con varios errores, primero no fue consistente con el nombre del endpoint, en el frontend puso /available_quote, lo cual causo que la informacion no fuera traida al inicio. El segundo error en el endpoint y como una incosistencia general del agente es que solo verificaba los usuarios proveedores en los endpoints que son de ambos roles. El tercer error en el frontend es que implemento dos variantes separadas de la barra para el layout y los modales lo que incrementaba la cantidad de codigo y complejidad. \
+**Decisión:** Se conservo la logica basica para traer la informacion del cupo visible, el resto tuvo que ser retrabajado para que fuera consistente ya sea manualmente o retroalimentando el agente. \
+**Verificación:** Prueba manual de la UI, revision del codigo, ejecucion de pruebas automaticas.
+
+### 18. [Titulo corto] · [Fecha y hora en orden cronologico]
 **Herramienta:** Claude Code Opus 5.6 \
 **Prompt:**
 ```text

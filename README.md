@@ -329,7 +329,7 @@ Authorization: Bearer <token de proveedor u operador>
 
 Una cotización `QUOTED` cuya vigencia ya pasó se muestra como `EXPIRED` (RN-10); el estado guardado no cambia. `quotedAt` y `expiresAt` van en hora del negocio, como en `POST /quote_invoices`. Una página después de la última responde `200` con `items` vacío.
 
-Otras respuestas: `400` `InvalidPagination` (`page` o `pageSize` fuera de rango o no enteros), `401` sin token y `403` `UnauthorizedUser` si el usuario no es operador ni un proveedor válido.
+Otras respuestas: `400` `InvalidPagination` (`page` o `pageSize` fuera de rango o no enteros), `401` sin token y `403` `UnauthorizedUser` si el usuario del token no es un operador ni un proveedor registrado.
 
 ## Detalle de una negociación (RF-04)
 
@@ -367,7 +367,30 @@ Authorization: Bearer <token>
 
 Montos y tasas son los guardados al cotizar; no se recalculan. `status` sigue el mismo criterio que la lista (una cotización vencida se muestra `EXPIRED`). `events` va del más reciente al más antiguo; un evento `PAYMENT_RESULT_UNKNOWN` indica que tesorería no respondió y el resultado del pago es desconocido (RN-17). Las horas van en hora del negocio.
 
-Otras respuestas: `404` `NegotiationNotFound` si la negociación no existe o es de otro proveedor (misma respuesta en ambos casos), `401` sin token y `403` `UnauthorizedUser` si el usuario no es operador ni un proveedor válido.
+Otras respuestas: `404` `NegotiationNotFound` si la negociación no existe o es de otro proveedor (misma respuesta en ambos casos), `401` sin token y `403` `UnauthorizedUser` si el usuario del token no es un operador ni un proveedor registrado.
+
+## Cupo del pagador (RF-07)
+
+`GET /available_quota` devuelve el cupo del pagador: límite, reservado, utilizado y disponible. Lo consultan el proveedor y el operador, y los dos ven los mismos totales del pagador, sin detalle por proveedor. Es una lectura: no requiere `Idempotency-Key`.
+
+```http
+GET /available_quota
+Authorization: Bearer <token>
+```
+
+```json
+{
+  "payerId": "P-001",
+  "limit": "50000.00",
+  "reserved": "2006.00",
+  "used": "0.00",
+  "available": "47994.00"
+}
+```
+
+Los montos van como texto en USD con 2 decimales (RN-01), ya calculados por el backend: `available` = `limit` − `reserved` − `used`, y nunca es negativo (RN-12). El frontend los muestra en una barra fija debajo de la barra de título y debajo del título de cada modal, y los vuelve a consultar al confirmar una cotización.
+
+Otras respuestas: `404` `PayerNotFound` si no hay pagadores, `401` sin token y `403` `UnauthorizedUser` si el usuario del token no es un operador ni un proveedor registrado.
 
 ## Ejemplo de uso
 
@@ -465,6 +488,11 @@ Lo que el enunciado no define y yo decidi:
 | RF-F3 / RN-18 (clave en el frontend) | No se define cuándo el cliente genera una clave nueva. | El modal de cotización genera una clave al abrirse y otra para cada reintento después de un error con respuesta. Solo reusa la clave si el intento anterior no obtuvo respuesta (error de red), porque no se sabe si el backend lo procesó. |
 | RF-F4 / RN-18 (clave de la confirmación) | No se define cómo evita el frontend el doble envío ni cuándo cambia la clave. | Una clave por confirmación (`crypto.randomUUID()`), creada antes del primer envío y guardada en `sessionStorage` como `confirm:{negotiationId}`. Ante falla de red, 5xx o `REQUEST_IN_PROGRESS` (también 401) se conserva y el reintento usa la misma; ante el éxito o un rechazo de negocio (409, 404, 422) se borra. El botón Confirmar está deshabilitado mientras la solicitud está en curso y solo lo ve un proveedor (modal de cotización, columna de acciones de la lista y resumen del detalle). |
 | RF-F4 (recarga) | No se define qué hacer si se recarga la página con una confirmación sin respuesta. | Al cargar la aplicación, por cada clave guardada se consulta primero `GET /negotiations/{id}`. Si ya no está en `QUOTED` se borra la clave y se va al detalle; si responde 404 se borra la clave; si sigue en `QUOTED` se conserva para que el siguiente clic la reuse. No se reenvía la confirmación sin que el proveedor lo pida. |
+| RN-19 (operador en endpoints compartidos) | No se define si basta con el rol del token o si se valida al usuario. | En los endpoints que comparten ambos roles (`GET /negotiations`, `GET /negotiations/{id}`, `GET /available_quota`) se valida al usuario contra `Users` en ambos roles: el proveedor por su código de proveedor y el operador por su nombre de usuario con rol `OPERATOR`. Un token firmado para un usuario inexistente, con un rol que no coincide o con un rol desconocido responde 403 `UnauthorizedUser`. |
+| RF-07 (quién consulta el cupo) | No se define qué rol consulta el cupo. | Proveedor y operador ven los mismos totales del pagador (límite, reservado, utilizado, disponible), sin detalle de otros proveedores. La respuesta no incluye nombres, solo el código del pagador y los montos. |
+| RF-07 (formato de montos) | No se define cómo viajan los montos del cupo. | Como texto con 2 decimales (`"50000.00"`), para que el frontend los muestre sin recalcular ni perder precisión. Las demás rutas siguen enviando números JSON. |
+| RF-07 (qué pagador) | Una sola respuesta, pero la tabla admite varios pagadores. | Se devuelve el único pagador del sistema (el primero por `Id`). |
+| RF-F6 (dónde se ve el cupo) | Solo se pide que el cupo esté visible en el flujo. | Barra fija debajo de la barra de título y debajo del título de cada modal. Muestra los campos según el ancho disponible (container queries), con el cupo disponible primero y siempre visible; los que no caben pasan a una sección plegable. Se vuelve a consultar al confirmar una cotización y si el backend responde `InsufficientQuota`. |
 | Reloj del negocio | "La hora debe poder fijarse por configuración" no dice si el reloj queda detenido. | `Business__StartTime` fija la hora inicial y el reloj avanza desde ahí en tiempo real, para que las cotizaciones puedan vencer (ES-12). Los tokens JWT usan la hora real, no la del negocio. |
 
 ## Limitaciones
@@ -480,6 +508,8 @@ Lo que el enunciado no define y yo decidi:
 - Reloj del negocio: al reiniciar el backend vuelve a `Business__StartTime`, pero `QuotedAt` y `ExpiresAt` guardados no cambian. Una cotización hecha antes del reinicio puede quedar con un vencimiento en el "futuro" y retener sus facturas, y mostrarse `QUOTED`, por tanto tiempo como llevaba corriendo el backend al cotizarla. La lista ya no depende de ese reloj para su orden.
 - RF-F5: el polling cada 3 segundos sigue corriendo aunque la pestaña esté en segundo plano, y en la lista mueve una página aunque todas sus negociaciones estén en estados finales. Con muchos usuarios conviene pausarlo con la pestaña oculta o pasar a notificaciones del servidor (SSE/WebSocket).
 - RN-20: `NegotiationEvents` solo recibe inserciones desde el código, pero la base todavía no impide `UPDATE` ni `DELETE` sobre la tabla.
+- RF-07: `GET /available_quota` asume un solo pagador; con varios devuelve solo el primero por `Id`.
+- RF-F6: la barra de cupo se refresca al entrar, al confirmar y con el botón Reintentar tras un error; no se actualiza sola si el cupo cambia por otra sesión o por el desembolso.
 - El worker de desembolsos y el API estan agrupados en un solo backend; no requiere otro comando de inicio ni un servicio de mensajeria pero si el backend falla, ambos componentes estaran fuera de servicio.
 
 ## Problemas frecuentes
