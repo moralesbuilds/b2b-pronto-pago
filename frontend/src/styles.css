@@ -647,6 +647,158 @@ h1[tabindex='-1']:focus:not(:focus-visible),
 }
 
 /* ---------- Responsive ---------- */
+/* ---------- Negociaciones ---------- */
+.badge--success {
+  background: #e3f3e6;
+  color: #1b5e20; /* 6.9:1 sobre su fondo */
+}
+
+.badge--neutral {
+  background: #edf0f4;
+  color: var(--color-muted);
+}
+
+.btn--small {
+  padding: 0.375rem 0.75rem;
+  font-size: 0.875rem;
+  text-decoration: none;
+}
+
+.table .cell-wrap {
+  white-space: normal;
+  min-width: 10rem;
+}
+
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.5rem;
+  margin-top: 1rem;
+}
+
+.pagination__size {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.pagination__size label {
+  font-weight: 600;
+}
+
+.pagination__size select {
+  min-height: 2.5rem;
+  padding: 0.375rem 0.5rem;
+  font: inherit;
+  color: inherit;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.pagination__info {
+  margin: 0;
+  color: var(--color-muted);
+}
+
+.pagination__buttons {
+  display: flex;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+.back-link {
+  display: inline-flex;
+  gap: 0.375rem;
+  margin: 0 0 1rem -0.5rem;
+  text-decoration: none;
+}
+
+.detail-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.25rem;
+}
+
+.detail-header h1 {
+  margin: 0;
+}
+
+.refresh-hint {
+  margin: 0 0 1rem;
+  font-size: 0.875rem;
+}
+
+.detail-summary {
+  padding: 1rem 1.25rem;
+}
+
+.section-title {
+  font-size: 1.125rem;
+  margin: 0 0 0.75rem;
+}
+
+/* Dos columnas en desktop (facturas | linea de tiempo); una en pantallas angostas. */
+.detail-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.5rem;
+  margin-top: 1.5rem;
+}
+
+@media (min-width: 1024px) {
+  .detail-columns {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    align-items: start;
+  }
+}
+
+.timeline {
+  list-style: none;
+  margin: 0;
+  padding: 1rem 1.25rem;
+}
+
+.timeline__item {
+  position: relative;
+  padding: 0 0 1.25rem 1.5rem;
+  border-left: 2px solid var(--color-border);
+}
+
+.timeline__item:last-child {
+  padding-bottom: 0;
+  border-left-color: transparent;
+}
+
+.timeline__item::before {
+  content: '';
+  position: absolute;
+  left: -0.4375rem;
+  top: 0.3125rem;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 50%;
+  background: var(--color-primary);
+  border: 2px solid var(--color-surface);
+}
+
+.timeline__title {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.timeline__description {
+  margin: 0.125rem 0;
+}
+
+.timeline__meta {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
 @media (max-width: 768px) {
   .menu-toggle {
     display: inline-flex;
@@ -749,6 +901,25 @@ h1[tabindex='-1']:focus:not(:focus-visible),
     font-weight: 600;
     color: var(--color-muted);
     text-align: left;
+  }
+
+  /* Tablas sin columna de seleccion (negociaciones): cada fila es una tarjeta. */
+  .table--stacked thead {
+    display: none;
+  }
+
+  .table--stacked tbody tr {
+    display: block;
+    padding: 0.5rem;
+  }
+
+  .pagination__buttons {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .pagination__buttons .btn {
+    flex: 1;
   }
 
   /* Tablas del dialogo: sin columna de seleccion, cada fila es una tarjeta. */

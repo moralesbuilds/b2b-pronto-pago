@@ -47,7 +47,7 @@ import { MENU } from '../core/menu';
               <a
                 [routerLink]="item.path"
                 routerLinkActive="active"
-                [routerLinkActiveOptions]="{ exact: true }"
+                [routerLinkActiveOptions]="{ exact: item.path === '/' }"
                 ariaCurrentWhenActive="page"
               >
                 {{ item.label }}

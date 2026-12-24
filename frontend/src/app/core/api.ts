@@ -76,3 +76,86 @@ export function backendMessage(error: unknown): string {
   }
   return 'Ocurrio un error inesperado. Intente de nuevo.';
 }
+
+export type NegotiationStatus =
+  | 'QUOTED'
+  | 'CONFIRMED'
+  | 'DISBURSING'
+  | 'DISBURSED'
+  | 'DISBURSEMENT_FAILED'
+  | 'CANCELLED'
+  | 'CLOSED'
+  | 'EXPIRED';
+
+/**
+ * Una negociacion de GET /negotiations. `status` ya viene como lo debe ver el cliente: una cotizacion vencida
+ * llega como EXPIRED (RN-10). Las horas vienen en hora del negocio.
+ */
+export interface NegotiationItem {
+  id: number;
+  /** Nombre del proveedor. */
+  supplier: string;
+  status: NegotiationStatus;
+  valueDate: string;
+  totalAmount: number;
+  totalDiscount: number;
+  totalCommission: number;
+  /** RN-07: lo que se paga al proveedor. */
+  totalNet: number;
+  quotedAt: string;
+  expiresAt: string;
+}
+
+export interface NegotiationListResponse {
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  totalPages: number;
+  items: NegotiationItem[];
+}
+
+/** Una factura de la negociacion con el calculo guardado al cotizar. `annualRate` es una fraccion. */
+export interface NegotiationInvoiceDetail {
+  invoice: string;
+  amount: number;
+  dueDate: string;
+  termDays: number;
+  annualRate: number;
+  discount: number;
+  commission: number;
+  net: number;
+}
+
+export type NegotiationEventType =
+  | 'STATUS_CHANGED'
+  | 'PAYMENT_ATTEMPTED'
+  | 'PAYMENT_TRANSIENT_ERROR'
+  | 'PAYMENT_RESULT_UNKNOWN'
+  | 'PAYMENT_STATUS_CHECKED';
+
+/** RN-20: un registro de la bitacora. `fromStatus` es nulo en la creacion de la negociacion. */
+export interface NegotiationEventDetail {
+  id: number;
+  eventType: NegotiationEventType;
+  fromStatus: NegotiationStatus | null;
+  toStatus: NegotiationStatus;
+  actor: string;
+  occurredAt: string;
+  correlationId: string;
+}
+
+/** GET /negotiations/{id}. Los eventos vienen del mas reciente al mas antiguo. */
+export interface NegotiationDetail {
+  id: number;
+  status: NegotiationStatus;
+  payer: string;
+  valueDate: string;
+  totalAmount: number;
+  totalDiscount: number;
+  totalCommission: number;
+  totalNet: number;
+  quotedAt: string;
+  expiresAt: string;
+  invoices: NegotiationInvoiceDetail[];
+  events: NegotiationEventDetail[];
+}

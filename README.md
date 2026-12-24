@@ -224,13 +224,13 @@ Además de los códigos de RN-08 (tabla anterior):
 
 Otras respuestas: `400` `InvalidRequest` (cuerpo inválido o con códigos vacíos), `400` `InvalidBatchSize` (0 o más de 50 facturas), `400` `MissingIdempotencyKey` / `InvalidIdempotencyKey`, `401` sin token y `403` `UnauthorizedUser` con un token de operador. Repetir la misma clave devuelve la misma respuesta (también un `422`) con la cabecera `Idempotent-Replayed: true`.
 
-## Negociaciones del proveedor (RF-05)
+## Lista de negociaciones (RF-05)
 
-`GET /negotiations` lista las negociaciones del proveedor autenticado, de la cotización más reciente a la más antigua (`quotedAt` descendente y luego `id` descendente, para que las páginas sean estables). El proveedor se toma del token (RN-19): nunca se devuelven negociaciones de otro proveedor.
+`GET /negotiations` lista negociaciones de la más reciente a la más antigua por orden de creación (`id` descendente). No se ordena por `quotedAt` porque va en hora del negocio, y ese reloj vuelve a `Business__StartTime` al reiniciar el backend: una cotización nueva quedaría debajo de otras más viejas. A un proveedor solo le devuelve las suyas: el proveedor se toma del token (RN-19). A un operador le devuelve las de todos los proveedores. Cada elemento trae en `supplier` el nombre del proveedor.
 
 ```http
 GET /negotiations?page=1&pageSize=20
-Authorization: Bearer <token de proveedor>
+Authorization: Bearer <token de proveedor u operador>
 ```
 
 | Parámetro | Valor | Por defecto |
@@ -247,6 +247,7 @@ Authorization: Bearer <token de proveedor>
   "items": [
     {
       "id": 1,
+      "supplier": "Proveedor Andino Demo S.A.",
       "status": "EXPIRED",
       "valueDate": "2026-03-02",
       "totalAmount": 3506.50,
@@ -262,7 +263,7 @@ Authorization: Bearer <token de proveedor>
 
 Una cotización `QUOTED` cuya vigencia ya pasó se muestra como `EXPIRED` (RN-10); el estado guardado no cambia. `quotedAt` y `expiresAt` van en hora del negocio, como en `POST /quote_invoices`. Una página después de la última responde `200` con `items` vacío.
 
-Otras respuestas: `400` `InvalidPagination` (`page` o `pageSize` fuera de rango o no enteros), `401` sin token y `403` `UnauthorizedUser` con un token de operador.
+Otras respuestas: `400` `InvalidPagination` (`page` o `pageSize` fuera de rango o no enteros), `401` sin token y `403` `UnauthorizedUser` si el usuario no es operador ni un proveedor válido.
 
 ## Detalle de una negociación (RF-04)
 
@@ -380,8 +381,10 @@ Lo que el enunciado no define y yo decidi:
 | RN-10 (cambio de día hábil) | No se define a qué hora cambia el día hábil. | Cambia cuando cambia la fecha valor: a la medianoche (hora del negocio) siguiente a la fecha valor. A las 23:55 de un día hábil la cotización vence a las 00:00; un sábado a las 23:59 la fecha valor sigue siendo el lunes, así que solo aplican los 15 minutos. |
 | RN-10 (cotización vencida) | Aún no hay un proceso que pase las cotizaciones vencidas a `EXPIRED`. | Una cotización `QUOTED` con `ExpiresAt` pasado deja de retener sus facturas: se pueden volver a cotizar y `GET /invoices` las muestra elegibles. |
 | RN-10 (estado en la lista) | No hay un proceso que pase las cotizaciones vencidas a `EXPIRED`, pero el proveedor debe verlas vencidas. | `GET /negotiations` muestra `EXPIRED` cuando una negociación sigue en `QUOTED` y su `expiresAt` ya pasó (`Negotiation.DisplayStatusAt`), con el mismo criterio que la retención de facturas. El estado guardado no cambia. |
-| RF-05 (paginación) | No se definen parámetros, tamaño de página ni orden. | `page` desde 1 y `pageSize` de 1 a 100 (20 por defecto); un valor fuera de rango o que no es entero responde 400 `InvalidPagination` en lugar de ajustarse en silencio. Orden: `quotedAt` descendente y luego `id` descendente. La respuesta incluye `totalItems` y `totalPages`. |
-| RF-05 (operadores) | No se define si el operador puede ver las negociaciones. | `GET /negotiations` es solo para proveedores; un operador recibe 403 `UnauthorizedUser`. |
+| RF-05 (paginación) | No se definen parámetros, tamaño de página ni orden. | `page` desde 1 y `pageSize` de 1 a 100 (20 por defecto); un valor fuera de rango o que no es entero responde 400 `InvalidPagination` en lugar de ajustarse en silencio. Orden: `id` descendente, que sigue el orden de creación sin depender del reloj del negocio. La respuesta incluye `totalItems` y `totalPages`. |
+| RF-05 / RF-F5 (operadores) | No se define si el operador puede ver la lista de negociaciones. | El operador ve las negociaciones de todos los proveedores; la lista incluye el nombre del proveedor (`supplier`) y el frontend muestra la columna Proveedor solo a operadores. |
+| RF-F5 (actualización sin recargar) | No se define el mecanismo para que el estado se actualice sin recargar. | Polling cada 3 segundos (`POLL_INTERVAL_MS` en `/frontend/src/app/core/negotiations.ts`). La lista consulta siempre la página visible; el detalle deja de consultar al llegar a un estado final (`DISBURSED`, `CANCELLED`, `CLOSED`, `EXPIRED`) o si responde 404. Una consulta no empieza mientras la anterior siga en curso. |
+| RF-F5 (horas) | No se define en qué zona horaria se muestran las fechas. | Se muestran tal como las entrega el backend (hora del negocio), sin convertir a la zona del navegador. |
 | RF-04 (acceso) | No se define quién puede consultar el detalle ni qué responder con una negociación ajena. | Un operador consulta cualquier negociación; un proveedor solo las que creó. Una negociación ajena y una inexistente responden el mismo 404 `NegotiationNotFound`, para no revelar que existe. |
 | RF-04 (orden de la línea de tiempo) | No se define en qué orden se muestran los eventos. | Del más reciente al más antiguo, por `Id` descendente. |
 | RN-08 (cotizaciones paralelas) | No se define qué pasa si dos cotizaciones piden la misma factura a la vez. | `QuoteService` bloquea las facturas del lote (`SELECT ... FOR UPDATE`) hasta confirmar: la segunda cotización espera y luego falla con `IN_ACTIVE_NEGOTIATION`. |
@@ -396,7 +399,9 @@ Lo que el enunciado no define y yo decidi:
 - RF-F3: si el backend repite una cotización por idempotencia, devuelve el `quotedAt` original y el frontend cuenta la vigencia desde que recibe la repetición; puede mostrar hasta el tiempo transcurrido entre ambas solicitudes de más.
 - RF-F3: el frontend no limita el lote a 50 facturas; si se seleccionan más, el modal muestra el error `InvalidBatchSize` del backend.
 - Un registro de idempotencia vencido solo se borra cuando alguien vuelve a usar su clave; los que nunca se repiten quedan en la tabla, que crece con cada escritura.
-- RF-05: `GET /negotiations` usa paginación por desplazamiento (`OFFSET`): si se crea una cotización mientras el cliente recorre las páginas, los elementos se corren y puede ver uno repetido. Tampoco hay un índice compuesto `(SupplierId, QuotedAt, Id)`; con muchas negociaciones por proveedor convendría agregarlo.
+- RF-05: `GET /negotiations` usa paginación por desplazamiento (`OFFSET`): si se crea una cotización mientras el cliente recorre las páginas, los elementos se corren y puede ver uno repetido. Tampoco hay un índice compuesto `(SupplierId, Id)` para la lista del proveedor (la del operador usa la llave primaria); con muchas negociaciones por proveedor convendría agregarlo.
+- Reloj del negocio: al reiniciar el backend vuelve a `Business__StartTime`, pero `QuotedAt` y `ExpiresAt` guardados no cambian. Una cotización hecha antes del reinicio puede quedar con un vencimiento en el "futuro" y retener sus facturas, y mostrarse `QUOTED`, por tanto tiempo como llevaba corriendo el backend al cotizarla. La lista ya no depende de ese reloj para su orden.
+- RF-F5: el polling cada 3 segundos sigue corriendo aunque la pestaña esté en segundo plano, y en la lista mueve una página aunque todas sus negociaciones estén en estados finales. Con muchos usuarios conviene pausarlo con la pestaña oculta o pasar a notificaciones del servidor (SSE/WebSocket).
 - RN-20: `NegotiationEvents` solo recibe inserciones desde el código, pero la base todavía no impide `UPDATE` ni `DELETE` sobre la tabla.
 - El worker de desembolsos y el API estan agrupados en un solo backend; no requiere otro comando de inicio ni un servicio de mensajeria pero si el backend falla, ambos componentes estaran fuera de servicio.
 

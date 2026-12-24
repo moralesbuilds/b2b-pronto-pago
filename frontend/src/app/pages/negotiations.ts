@@ -1,0 +1,227 @@
+import { CurrencyPipe } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
+import { Component, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
+import { RouterLink } from '@angular/router';
+import { catchError, exhaustMap, map, of, switchMap, timer } from 'rxjs';
+import { NegotiationItem, NegotiationListResponse, backendMessage } from '../core/api';
+import { AuthService } from '../core/auth.service';
+import {
+  POLL_INTERVAL_MS,
+  businessDateTime,
+  statusBadgeClass,
+  statusLabel,
+} from '../core/negotiations';
+
+export const PAGE_SIZES = [20, 30, 50, 100] as const;
+
+interface Query {
+  page: number;
+  pageSize: number;
+}
+
+type Result = { ok: true; res: NegotiationListResponse } | { ok: false; message: string };
+
+/**
+ * RF-F5: lista paginada de negociaciones. Un proveedor ve las suyas y un operador las de todos (lo decide el
+ * backend, RN-19). Se consulta cada {@link POLL_INTERVAL_MS} ms para reflejar los cambios de estado sin recargar.
+ */
+@Component({
+  selector: 'app-negotiations',
+  imports: [CurrencyPipe, RouterLink],
+  template: `
+    <h1>Negociaciones</h1>
+
+    <div aria-live="polite" aria-atomic="true" class="visually-hidden">{{ announcement() }}</div>
+
+    @if (error()) {
+      <div class="banner banner--error" role="alert">
+        <span>{{ error() }}</span>
+        @if (response()) {
+          <span>Se reintentará automáticamente.</span>
+        }
+      </div>
+    }
+
+    @if (response(); as res) {
+      @if (res.totalItems === 0) {
+        <p class="muted">No hay negociaciones registradas.</p>
+      } @else {
+        <div class="table-wrap" [attr.aria-busy]="loading()">
+          <table class="table table--stacked">
+            <caption class="visually-hidden">
+              Negociaciones, de la cotización más reciente a la más antigua. Montos en USD.
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Id</th>
+                @if (isOperator()) {
+                  <th scope="col">Proveedor</th>
+                }
+                <th scope="col">Estado</th>
+                <th scope="col">Fecha valor</th>
+                <th scope="col" class="num">Valor total</th>
+                <th scope="col" class="num">Descuento total</th>
+                <th scope="col" class="num">Comisión total</th>
+                <th scope="col" class="num">Neto a recibir</th>
+                <th scope="col">Fecha cotización</th>
+                <th scope="col">Fecha expiración</th>
+                <th scope="col" class="col-actions">
+                  <span class="visually-hidden">Acciones</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (item of res.items; track item.id) {
+                <tr>
+                  <th scope="row" data-label="Id">#{{ item.id }}</th>
+                  @if (isOperator()) {
+                    <td data-label="Proveedor" class="cell-wrap">{{ item.supplier }}</td>
+                  }
+                  <td data-label="Estado">
+                    <span [class]="badgeClass(item)">{{ label(item) }}</span>
+                  </td>
+                  <td data-label="Fecha valor">{{ item.valueDate }}</td>
+                  <td class="num" data-label="Valor total">
+                    {{ item.totalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}
+                  </td>
+                  <td class="num" data-label="Descuento total">
+                    {{ item.totalDiscount | currency: 'USD' : 'symbol' : '1.2-2' }}
+                  </td>
+                  <td class="num" data-label="Comisión total">
+                    {{ item.totalCommission | currency: 'USD' : 'symbol' : '1.2-2' }}
+                  </td>
+                  <td class="num" data-label="Neto a recibir">
+                    <strong>{{ item.totalNet | currency: 'USD' : 'symbol' : '1.2-2' }}</strong>
+                  </td>
+                  <td data-label="Fecha cotización">{{ dateTime(item.quotedAt) }}</td>
+                  <td data-label="Fecha expiración">{{ dateTime(item.expiresAt) }}</td>
+                  <td class="col-actions">
+                    <a
+                      class="btn btn--secondary btn--small"
+                      [routerLink]="['/negociaciones', item.id]"
+                      [attr.aria-label]="'Ver detalle de la negociación ' + item.id"
+                    >
+                      Ver detalle
+                    </a>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        <nav class="pagination" aria-label="Paginación de negociaciones">
+          <div class="pagination__size">
+            <label for="page-size">Por página</label>
+            <select id="page-size" [value]="query().pageSize" (change)="changePageSize($event)">
+              @for (size of pageSizes; track size) {
+                <option [value]="size" [selected]="size === query().pageSize">{{ size }}</option>
+              }
+            </select>
+          </div>
+          <p class="pagination__info">
+            Página {{ query().page }} de {{ res.totalPages || 1 }} · {{ res.totalItems }}
+            {{ res.totalItems === 1 ? 'negociación' : 'negociaciones' }}
+          </p>
+          <div class="pagination__buttons">
+            <button
+              type="button"
+              class="btn btn--secondary"
+              [disabled]="query().page <= 1"
+              (click)="goTo(query().page - 1)"
+            >
+              Anterior
+            </button>
+            <button
+              type="button"
+              class="btn btn--secondary"
+              [disabled]="query().page >= res.totalPages"
+              (click)="goTo(query().page + 1)"
+            >
+              Siguiente
+            </button>
+          </div>
+        </nav>
+      }
+    } @else if (!error()) {
+      <p class="muted" role="status">Cargando negociaciones…</p>
+    }
+  `,
+})
+export class Negotiations {
+  private readonly http = inject(HttpClient);
+  private readonly auth = inject(AuthService);
+
+  protected readonly pageSizes = PAGE_SIZES;
+  protected readonly isOperator = computed(() => this.auth.user()?.role === 'OPERATOR');
+
+  protected readonly query = signal<Query>({ page: 1, pageSize: PAGE_SIZES[0] });
+  protected readonly response = signal<NegotiationListResponse | null>(null);
+  protected readonly error = signal<string | null>(null);
+  /** true mientras se espera la primera respuesta de la pagina pedida. */
+  protected readonly loading = signal(true);
+
+  protected readonly announcement = computed(() => {
+    const res = this.response();
+    if (this.loading() && !res) return 'Cargando negociaciones';
+    if (!res || this.loading()) return '';
+    return `Página ${this.query().page} de ${res.totalPages || 1}. ${res.totalItems} negociaciones.`;
+  });
+
+  constructor() {
+    toObservable(this.query)
+      .pipe(
+        switchMap((q) => {
+          this.loading.set(true);
+          // exhaustMap: si una consulta tarda mas que el intervalo, no se encima otra.
+          return timer(0, POLL_INTERVAL_MS).pipe(exhaustMap(() => this.fetch(q)));
+        }),
+        takeUntilDestroyed(),
+      )
+      .subscribe((result) => {
+        this.loading.set(false);
+        if (result.ok) {
+          this.response.set(result.res);
+          this.error.set(null);
+        } else {
+          this.error.set(result.message);
+        }
+      });
+  }
+
+  private fetch(q: Query) {
+    return this.http
+      .get<NegotiationListResponse>('/negotiations', {
+        params: { page: q.page, pageSize: q.pageSize },
+      })
+      .pipe(
+        map((res): Result => ({ ok: true, res })),
+        catchError((err: unknown) => of<Result>({ ok: false, message: backendMessage(err) })),
+      );
+  }
+
+  protected goTo(page: number): void {
+    const total = this.response()?.totalPages ?? 1;
+    if (page < 1 || page > Math.max(total, 1)) return;
+    this.query.update((q) => ({ ...q, page }));
+  }
+
+  protected changePageSize(event: Event): void {
+    const pageSize = Number((event.target as HTMLSelectElement).value);
+    if (!PAGE_SIZES.includes(pageSize as (typeof PAGE_SIZES)[number])) return;
+    this.query.set({ page: 1, pageSize });
+  }
+
+  protected label(item: NegotiationItem): string {
+    return statusLabel(item.status);
+  }
+
+  protected badgeClass(item: NegotiationItem): string {
+    return statusBadgeClass(item.status);
+  }
+
+  protected dateTime(iso: string): string {
+    return businessDateTime(iso);
+  }
+}

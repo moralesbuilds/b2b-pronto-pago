@@ -25,6 +25,16 @@ export const routes: Routes = [
         canActivate: [roleGuard('SUPPLIER')],
         loadComponent: () => import('./pages/invoices').then((m) => m.Invoices),
       },
+      {
+        path: 'negociaciones',
+        title: 'Negociaciones | ProntoPago',
+        loadComponent: () => import('./pages/negotiations').then((m) => m.Negotiations),
+      },
+      {
+        path: 'negociaciones/:negotiationId',
+        title: 'Detalle de negociación | ProntoPago',
+        loadComponent: () => import('./pages/negotiation-detail').then((m) => m.NegotiationDetail),
+      },
     ],
   },
   { path: '**', redirectTo: '' },

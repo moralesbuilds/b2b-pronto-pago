@@ -466,11 +466,65 @@ Decisiones mias:
 - Es un endpoint GET: no requiere Idempotency-Key.
 ```
 **Objetivo y contexto:** Se quiere implementar el endpoint que permite a los usuarios ver los detalles de las negociaciones que pueden acceder con linea de tiempo de los eventos. Se da contexto de que requerimiento esta atendiendo, las reglas de negocio asociadas y las decisiones para el nuevo endpoint. \
-**Resultado:** El agente implemento el nuevo endpoint, junto con la linea de tiempo de los eventos, tambien agrego las facturas asociadas a la negociacion. Agrego las pruebas de integracion del endpoint asegurandose de cubrir casos definidos por las decisiones mias. \
+**Resultado:** El agente implemento el nuevo endpoint, junto con la linea de tiempo de los eventos, tambien agrego las facturas asociadas a la negociacion. Agrego las pruebas de integracion del endpoint. \
 **Decisión:** Se acepto los cambios tal como estan, solo se hicieron cambios menores sin afectar la semantica. \
 **Verificación:** Ejecucion de pruebas automaticas, Ejecucion manual del endpoint y lectura del codigo.
 
-### 13. [Titulo corto] · [Fecha y hora en orden cronologico]
+### 13. Lista y detalles de negociaciones · 2026-12-23 06:15 PM
+**Herramienta:** Claude Code Opus 5.6 \
+**Prompt:**
+```text
+Implementar las paginas de lista y detalles de negociaciones
+
+Requerimientos:
+- RF-F5: Lista y detalle de negociaciones con línea de tiempo. El estado se actualiza sin recargar.
+
+Reglas de negocio:
+- RN-07 (parte): El neto es lo que se paga al proveedor.
+- RN-10 (parte): La cotización vence a los 15 minutos o al cambiar el día hábil.
+- RN-13: Solo se permiten las transiciones de la tabla:
+  Ver @backend/src/Entities/NegotiationStateMachine.cs para saber las transiciones permitidas.
+- RN-19: JWT obligatorio. Un proveedor solo ve lo suyo. El backend decide la autorización.
+
+Decisiones mias:
+- Supuesto: no se especifica el mecanismo asi que se usara polling cada 3 segundos para mantener actualizado estas paginas
+- La pagina de lista de negociaciones esta ubicada en la ruta "/negociaciones".
+- Ubicar la entrada en el panel lateral despues de Facturas.
+- Esta disponible tanto para proveedores y operadores.
+- La tabla muestra las siguientes columnas:
+Id: el id de la negociacion
+Proveedor: solo si el usuario actual es un operador
+Estado
+Fecha valor
+Valor total
+Descuento total
+Comision total
+Neto a recibir
+Fecha cotizacion
+Fecha expiracion
+Acciones: Boton que permite abrir el detalle de la negociacion en esa fila
+- La tabla debe incluir controles de paginacion:
+Boton para pagina anterior
+Boton para pagina siguiente
+Selector de tamaño de pagina: 20, 30, 50, 100, no interesa guardar este estado
+- Llama al endpoint GET /negotiations
+- La pagina de detalles de la negociacion esta ubicada en la ruta "/negociaciones/{negotiationId}"
+- Mostrar un titulo con el Id de la negociacion, los detalles de valores, fechas y estado
+- Incluir un boton salir de los detalles y regresar a la lista de negociaciones
+- Debajo incluir un layout de dos columnas en desktop y una columna en mobile:
+La columna izquierda contiene la tabla con las facturas individuales
+La columna derecha contiene una linea de tiempo con los eventos de la negociacion
+- Cada evento incluye titulo que seria el nombre del evento, descripcion (por ejemplo se cambio de Cotizado a Confirmado), el actor que realizo la accion y la fecha
+- Llamar al endpoint GET /negotiations/{negotiationId}
+- No hacer polling si la negociacion esta el estado es final o sea: DISBURSED, CANCELLED, CLOSED y EXPIRED
+```
+**Objetivo y contexto:** Se quiere implementar las paginas de negociaciones para que los usuarios puedan visualizar y mantenerse al tanto de dichas negociaciones. Se proveeyo los requerimietos, las reglas de negocios asociadas y las decisiones de diseño de UI y de comportamientos de las nuevas paginas. \
+**Resultado:** El agente descubrio un error que habia cometido en el prompt #11 y que yo habia ignorado pensando que estaba bueno y consiste en que no implemento del todo el caso en que los operadores puede ver cualquier negociacion en el sistema cuando se llama al endpoint GET /negotiations; con este nuevo prompt y con lo que requeria se detecto y se pudo corregir. Ademas extendio el endpoint para que proveyera el nombre del proveedor cuando se requiera. Tambien olvido actualizar el archivo @frontend/proxy.conf.json para que el frontend pudiera llamar al endpoint del backend correctamente. \
+
+**Decisión:** Se acepto la mayoria de cambios despues de leer con mas detenimiento el codigo y de hacer ajustes manualmente, y se esta dejando probar la aplicacion con mas tiempo para evitar que estos errores se siguan colando facilmente. \
+**Verificación:** Prueba manual de la UI, revision del codigo, monitorear el comportamiento a lo largo del tiempo y ejecucion de pruebas automaticas. \
+
+### 14. [Titulo corto] · [Fecha y hora en orden cronologico]
 **Herramienta:** Claude Code Opus 5.6 \
 **Prompt:**
 ```text

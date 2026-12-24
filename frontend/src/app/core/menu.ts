@@ -10,4 +10,5 @@ export interface MenuItem {
 export const MENU: MenuItem[] = [
   { label: 'Inicio', path: '/', roles: ['SUPPLIER', 'OPERATOR'] },
   { label: 'Facturas', path: '/facturas', roles: ['SUPPLIER'] },
+  { label: 'Negociaciones', path: '/negociaciones', roles: ['SUPPLIER', 'OPERATOR'] },
 ];
