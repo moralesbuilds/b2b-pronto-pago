@@ -41,7 +41,7 @@ flowchart LR
 | Negociaciones, cupos y facturas | Guarda la informacion requerida para que los usuarios lleven a cabo sus transacciones | /backend/src/Entities, /backend/src/Data |
 | Tabla outbox | Guarda los mensajes de desembolso en la misma transacción que la confirmación | /backend/src/Entities/OutboxMessage.cs, /backend/src/Services/ConfirmQuoteService.cs |
 | Worker | Toma mensajes, llama a tesorería, reintenta y resuelve resultados desconocidos | /backend/src/Workers |
-| Tesorería simulada | Adaptador que paga y consulta por referencia. Es el único componente que lee y escribe su almacén, separado de la base del negocio | [ruta] |
+| Tesorería simulada | Adaptador que paga y consulta por referencia. Es el único componente que lee y escribe su almacén, separado de la base del negocio | /backend/treasurer |
 
 ## Reglas de negocio y dónde se cumplen
 

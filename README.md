@@ -31,7 +31,7 @@ docker compose -f backend/compose.yaml down            # detener (conserva los d
 docker compose -f backend/compose.yaml down -v         # detener y borrar el volume db_data
 ```
 
-El backend queda en http://localhost:5000 y PostgreSQL en `localhost:5432`. Los datos se guardan en el volume `db_data`.
+El backend queda en http://localhost:5000, la tesorería simulada en http://localhost:5001 y PostgreSQL en `localhost:5432`. Los datos se guardan en los volumes `db_data` (negocio) y `treasurer_data` (pagos de la tesorería).
 
 #### Con Docker solo la base de datos y el backend local
 
@@ -93,6 +93,27 @@ Las variables se definen en `.env` (copia de `.env.example`, en la raíz del rep
 | `Business__StartTime` | Opcional. Hora inicial del reloj del negocio (ISO 8601 con desfase). El reloj arranca en esa hora al iniciar el backend y avanza al ritmo del reloj real; reiniciar el backend lo devuelve a esa hora. Determina "hoy" y por tanto la fecha valor (RN-02). Vacía = hora real | `2026-03-02T10:00:00-05:00` |
 | `Business__UtcOffset` | Opcional (por defecto `-05:00`). Zona horaria del negocio como desfase respecto a UTC; define qué día calendario es "hoy" | `-05:00` |
 | `Business__Holidays` | Festivos en formato `yyyy-MM-dd` separados por coma. No son días hábiles para RN-02. El backend no inicia si alguna fecha es inválida | `2026-03-09,2026-05-01` |
+
+### Tesorería simulada
+
+Proceso aparte (`backend/treasurer`) que simula el servicio externo de tesorería, con su propio almacén SQLite. Su modo se configura con variables del shell al ejecutar compose (no se leen de `.env`):
+
+| Variable | Para qué sirve | Por defecto |
+|---|---|---|
+| `TREASURER_MODE` | `OK` (paga y confirma), `TRANSIENT_ERROR` (falla N veces por referencia con 503 y luego paga), `TIMEOUT_AFTER_SUCCESS` (paga pero corta la conexión sin responder), `PERMANENT_REJECTION` (rechaza con 422 sin pagar) | `OK` |
+| `TREASURER_TRANSIENT_FAILURES` | Cuántas veces falla cada referencia en `TRANSIENT_ERROR` antes de pagar | `2` |
+| `TREASURER_TIMEOUT_DELAY_SECONDS` | Cuánto retiene la solicitud en `TIMEOUT_AFTER_SUCCESS` antes de cortar la conexión | `30` |
+
+```bash
+TREASURER_MODE=TRANSIENT_ERROR docker compose -f backend/compose.yaml up -d treasurer
+```
+
+Fuera de Docker las mismas opciones son `Treasurer__Mode`, `Treasurer__TransientFailures`, `Treasurer__TimeoutDelaySeconds` y `ConnectionStrings__Treasurer` (por defecto `Data Source=treasurer.db`).
+
+- `POST /pay` con `{"reference": "NEG-1", "amount": 100.50}` ejecuta el pago según el modo. La cabecera `X-TREASURER-MODE` cambia el modo solo para esa solicitud.
+- `GET /pay/{reference}` devuelve `PAID` o `REJECTED` (404 si la referencia nunca se pagó ni se rechazó). `executions` cuenta los pagos realmente ejecutados con esa referencia: un valor mayor que 1 es un pago doble.
+
+La tesorería no deduplica por referencia a propósito: cada éxito ejecuta un pago nuevo y queda en la tabla `Payments`, de modo que si el backend reintenta un pago que ya se hizo, el pago doble se ve. Cada solicitud a `POST /pay` queda además en `PaymentAttempts` con su modo y resultado.
 
 ## Usuarios de prueba
 | Usuario | Rol | Proveedor |

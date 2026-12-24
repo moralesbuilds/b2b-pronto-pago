@@ -12,6 +12,22 @@
       db:
         condition: service_healthy
 
+  treasurer:
+    image: treasurer
+    build:
+      context: .
+      dockerfile: treasurer/Dockerfile
+    user: root
+    ports:
+      - "5001:8080"
+    environment:
+      Treasurer__Mode: ${TREASURER_MODE:-OK}
+      Treasurer__TransientFailures: ${TREASURER_TRANSIENT_FAILURES:-2}
+      Treasurer__TimeoutDelaySeconds: ${TREASURER_TIMEOUT_DELAY_SECONDS:-30}
+      ConnectionStrings__Treasurer: Data Source=/app/data/treasurer.db
+    volumes:
+      - treasurer_data:/app/data
+
   db:
     image: postgres:18.7-alpine
     restart: unless-stopped
@@ -29,3 +45,4 @@
 
 volumes:
   db_data:
+  treasurer_data:

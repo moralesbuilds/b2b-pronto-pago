@@ -3,3 +3,8 @@ bin/
 obj/
 backend.sln.*
 .env
+
+# Almacen SQLite de la tesoreria simulada al ejecutarla fuera de Docker
+*.db
+*.db-shm
+*.db-wal

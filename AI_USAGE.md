@@ -577,7 +577,41 @@ ProcessedAt: TIMESTAMPTZ NULL
 **Decisión:** Se acepto el codigo con refactorizaciones manuales menores en el codigo de las pruebas de integracion, el agente ya estaba empezando a repetir mismo codigo con misma funcionalidad (SignInAsync) en diferentes conjuntos de pruebas. \
 **Verificación:** Ejecucion manual del endpoint, Lectura del codigo, Ejecucion de pruebas automatica.
 
-### 15. [Titulo corto] · [Fecha y hora en orden cronologico]
+### 15. Tesoreria simulada · 2026-12-24 03:15 AM
+**Herramienta:** Claude Code Opus 5.6 \
+**Prompt:**
+```text
+Implementar un proceso que simula el servicio externo de la tesoreria
+
+Requerimietos:
+Un adaptador local que ejecuta un pago con una referencia y permite consultar su estado por esa referencia.
+Debe poder comportarse así (por configuración):
+| Modo | Comportamiento |
+| --- | --- |
+| OK | Paga y confirma. |
+| TRANSIENT_ERROR | Falla N veces con error temporal y luego paga. |
+| TIMEOUT_AFTER_SUCCESS | **Paga**, pero la respuesta nunca llega. |
+| PERMANENT_REJECTION | Rechaza de forma definitica |
+
+Debe llevar un registro de los pagos realmente ejecutados, para comprobar que no hubo pagos dobles.
+
+Decisiones mias:
+- El modo del proceso se puede configurar con variable de entorno.
+- Crear un endpont POST /pay que simula el modo y guarda un registro de la actividad.
+- Crear un endpoint GET /pay/{reference} para consultar el estado de un pago.
+- Usar una base de datos sqlite para mantener la informacion guardada de manera sencilla.
+- El endpoint POST /pay tambien soporta el uso de un encabezado X-TREASURER-MODE que permite que el endpoint pueda simular otro modo sin importar cual esta configurado inicialmente durante la solicitud actual.
+- No implementar pruebas para este nuevo codigo
+- Agregar el servicio en el docker compose del backend
+
+Esqueleto: @backend/treasurer
+```
+**Objetivo y contexto:** Crear el adaptador local que se requiere para poder llevar a cabo los escenarios solicitados por la prueba. Incluye el requerimiento, las decisiones mias y el esqueleto pre-armado. Al principio se intento usar un archivo jsonl en modo append only como alternativa a la base de datos sqlite pero luego complicaria la consulta de pagos. \
+**Resultado:** El agente devolvio un servicio sencillo para tesoreria simulada y lo puso en un contenedor. \
+**Decisión:** Se acepto el codigo luego de ajustar problemas con la inicializacion del contenedor de la tesoreria porque el contenedor no podia escribir el archivo .db, no es lo mas seguro en un ambiente de produccion pero para mantener las cosas simples funciona, la otra opcion es usar un contenedor sidecar que inicie la base de datos sqlite. \
+**Verificación:** Ejecucion manual del proceso, lectura del codigo.
+
+### 16. [Titulo corto] · [Fecha y hora en orden cronologico]
 **Herramienta:** Claude Code Opus 5.6 \
 **Prompt:**
 ```text
