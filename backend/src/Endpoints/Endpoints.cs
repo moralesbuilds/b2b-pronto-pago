@@ -36,6 +36,7 @@ public static class Endpoints
         app.MapPost("/confirm_quote", ConfirmQuoteAsync).WithName("ConfirmQuote").RequireAuthorization();
 
         // RF-05: negociaciones (las del proveedor autenticado o, para un operador, las de todos), paginadas.
+        // RF-08: filtro opcional por estado (status).
         app.MapGet("/negotiations", ListNegotiationsAsync).WithName("ListNegotiations").RequireAuthorization();
 
         // RF-04: detalle de una negociacion con su línea de tiempo de estados (RN-20).
@@ -242,15 +243,18 @@ public static class Endpoints
     /// por QuotedAt porque está en hora del negocio y ese reloj retrocede al reiniciar el backend: una cotización
     /// nueva quedaría debajo de otras más viejas. Un proveedor ve solo las suyas; un operador, las de todos los
     /// proveedores (RN-19). Cada elemento trae el nombre del proveedor.
+    /// RF-08: status (opcional) filtra por el estado mostrado (RN-10): una QUOTED vencida entra en EXPIRED y no en
+    /// QUOTED. El filtro se aplica antes de paginar, asi que totalItems y totalPages cuentan solo lo filtrado.
     /// <list type="bullet">
     /// <item>200 con la página pedida; una página después de la última viene sin elementos.</item>
     /// <item>400 "InvalidPagination": page no es un entero desde 1 o pageSize no es un entero de 1 a 100.</item>
+    /// <item>400 "InvalidStatus": status no es uno de los estados de RN-13 escrito tal cual (en mayusculas).</item>
     /// <item>403 "UnauthorizedUser": el usuario del token no es un operador ni un proveedor registrado. Sin token válido el middleware responde 401.</item>
     /// </list>
     /// </summary>
     private static async Task<IResult> ListNegotiationsAsync(
         ClaimsPrincipal principal, AppDbContext db, IBusinessClock clock, string? page, string? pageSize,
-        CancellationToken ct)
+        string? status, CancellationToken ct)
     {
         var (supplierId, forbidden) = await ResolveUserAsync(principal, db, ct);
         if (forbidden is not null)
@@ -266,7 +270,13 @@ public static class Endpoints
             return Results.BadRequest(new ErrorResponse("InvalidPagination",
                 $"page debe ser un entero desde 1 y pageSize un entero de 1 a {MaxPageSize}"));
 
+        if (!TryParseStatus(status, out var statusFilter))
+            return Results.BadRequest(new ErrorResponse("InvalidStatus",
+                $"status debe ser uno de: {string.Join(", ", Enum.GetNames<NegotiationStatus>())}"));
+
         var now = clock.Now;
+        if (statusFilter is not null)
+            query = query.Where(Negotiation.HasDisplayStatusAt(statusFilter.Value, now));
 
         var totalItems = await query.CountAsync(ct);
         var rows = await query
@@ -383,6 +393,23 @@ public static class Endpoints
     /// </summary>
     private static string Money(decimal amount) =>
         QuoteCalculator.RoundMoney(amount).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// RF-08: sin valor (o en blanco) no filtra. Si no, exige el nombre exacto de un estado de RN-13; no acepta
+    /// minusculas ni numeros (Enum.TryParse aceptaria "1" como CONFIRMED).
+    /// </summary>
+    private static bool TryParseStatus(string? raw, out NegotiationStatus? status)
+    {
+        status = null;
+        if (string.IsNullOrWhiteSpace(raw))
+            return true;
+
+        if (!Enum.GetNames<NegotiationStatus>().Contains(raw))
+            return false;
+
+        status = Enum.Parse<NegotiationStatus>(raw);
+        return true;
+    }
 
     /// <summary>
     /// Sin valor (o en blanco) toma <paramref name="defaultValue"/>; si no, exige un entero mayor que 0.

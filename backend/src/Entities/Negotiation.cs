@@ -91,6 +91,24 @@ public class Negotiation
         status == NegotiationStatus.QUOTED && expiresAt <= now ? NegotiationStatus.EXPIRED : status;
 
     /// <summary>
+    /// RF-08: negociaciones cuyo estado mostrado (<see cref="DisplayStatusAt"/>) en <paramref name="now"/> es
+    /// <paramref name="status"/>. Es la misma regla escrita como expresion para que el filtro se haga en la base y
+    /// la paginacion cuente solo lo filtrado: una QUOTED vencida entra en EXPIRED y no en QUOTED.
+    /// </summary>
+    public static Expression<Func<Negotiation, bool>> HasDisplayStatusAt(NegotiationStatus status, DateTimeOffset now)
+    {
+        // Npgsql solo acepta DateTimeOffset con desfase 0 para columnas timestamptz.
+        var utcNow = now.ToUniversalTime();
+        return status switch
+        {
+            NegotiationStatus.QUOTED => n => n.Status == NegotiationStatus.QUOTED && n.ExpiresAt > utcNow,
+            NegotiationStatus.EXPIRED => n => n.Status == NegotiationStatus.EXPIRED
+                                              || (n.Status == NegotiationStatus.QUOTED && n.ExpiresAt <= utcNow),
+            _ => n => n.Status == status,
+        };
+    }
+
+    /// <summary>
     /// RN-20: registra el nacimiento de la negociacion en QUOTED (evento STATUS_CHANGED sin estado anterior).
     /// Se llama una sola vez, al crear la cotizacion.
     /// </summary>

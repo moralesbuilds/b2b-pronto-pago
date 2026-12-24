@@ -731,7 +731,35 @@ Decisiones mías:
 **Decisión:** Se acepto los cambios despues de comprobar que los cambios funcionara. \
 **Verificación:** Ejecucion manual, lectura de codigo, ejecucion de pruebas automaticas.
 
-### 19. [Titulo corto] · [Fecha y hora en orden cronologico]
+### 19. Listar y filtrar negociaciones por estado para operadores · 2026-12-24 6:40 AM
+**Herramienta:** Claude Code Opus 5.6 \
+**Prompt:**
+```text
+Extender el endpoint GET /negotiations para filtrar por estado
+
+Requerimientos:
+- RF-08: Operador: listar negociaciones y filtrar por estado.
+
+Reglas de negocio:
+- RN-19: JWT obligatorio. Roles: SUPPLIER y OPERATOR. Un proveedor solo ve lo suyo. El backend decide la autorización.
+- RN-13 (parte): Los estados son QUOTED, CONFIRMED, DISBURSING, DISBURSED, DISBURSEMENT_FAILED, CANCELLED, CLOSED y EXPIRED.
+- RN-10 (parte): La cotización vence a los 15 minutos o al cambiar el día hábil.
+
+Decisiones mías:
+- Reutilizo GET /negotiations con un parámetro opcional: status. Sin él, devuelve todas.
+- El alcance sale del rol en el token: OPERATOR ve todas; SUPPLIER, solo las suyas, con o sin filtro.
+- Un status inválido devuelve 400.
+- El filtro coincide con el estado mostrado: una QUOTED ya vencida aparece en EXPIRED y no en QUOTED.
+- La paginación y totalItems se calculan después de filtrar.
+- Para OPERATOR, cada elemento incluye el proveedor.
+- Frontend: un dropdown de estado en la lista, visible solo para OPERATOR. Al cambiarlo, vuelve a la página 1.
+```
+**Objetivo y contexto:** Se quiere lograr que los operadores puedan operar la lista de operadores por estado reusando y extendiendo un endpoint ya existente, se proporciono los requerimientos, las reglas de negocios y desiciones mias. \
+**Resultado:** El agente extendio GET /negotiations con el parametro status, filtrando en la base de datos por el estado mostrado (una QUOTED vencida aparece en EXPIRED) antes de paginar, y agrego en el frontend el dropdown de estado solo para operadores. Por su cuenta decidio que un status en blanco no filtra y que solo acepta los nombres exactos en mayusculas. Fue demasiado estricto con las pruebas de integracion (10 casos) y le pedi reducirlas a 3. \
+**Decisión:** Se acepto las modificaciones del endpoint GET /negotiations, los cambios en la UI para los operadores con el nuevo dropdown, y se modifico reduccion de la cantidad de pruebas de integracion para no acaparar el tiempo de ejecucion de la pruebas. \
+**Verificación:** Prueba manual desde la UI, lectura del codigo, ejecucion de pruebas automaticas.
+
+### 20. [Titulo corto] · [Fecha y hora en orden cronologico]
 **Herramienta:** Claude Code Opus 5.6 \
 **Prompt:**
 ```text

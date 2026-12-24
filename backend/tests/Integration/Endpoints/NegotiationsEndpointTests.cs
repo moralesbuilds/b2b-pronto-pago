@@ -200,6 +200,45 @@ public class NegotiationsEndpointTests(ProntoPagoWebApplicationFactory factory) 
     }
 
     [Fact]
+    public async Task List_Supplier_FilterByStatus_UsesDisplayedStatusAndOnlyOwnNegotiations()
+    {
+        await SignInAsync("proveedor1@demo.test");
+
+        var expired = await GetListAsync($"{Path}?status=EXPIRED");
+        var quoted = await GetListAsync($"{Path}?status=QUOTED");
+
+        // RN-10: las QUOTED vencidas entran en EXPIRED y no en QUOTED; totalItems cuenta solo lo filtrado.
+        Assert.Equal([_empateMayor, _empateMenor], expired.Items.Select(i => i.Id));
+        Assert.Equal(2, expired.TotalItems);
+        // RN-19: la QUOTED vigente del proveedor 2 no aparece.
+        Assert.Equal([_vigente], quoted.Items.Select(i => i.Id));
+    }
+
+    [Fact]
+    public async Task List_Operator_FilterByStatus_PaginatesAfterFiltering()
+    {
+        await SignInAsync("operador@demo.test");
+
+        var page2 = await GetListAsync($"{Path}?status=QUOTED&page=2&pageSize=1");
+
+        // Solo las dos QUOTED vigentes (una por proveedor); las vencidas no cuentan.
+        Assert.Equal((2, 2), (page2.TotalItems, page2.TotalPages));
+        Assert.Equal(new[] { (_vigente, Supplier1Name) }, page2.Items.Select(i => (i.Id, i.Supplier)));
+    }
+
+    [Fact]
+    public async Task List_InvalidStatus_Returns400()
+    {
+        await SignInAsync("operador@demo.test");
+
+        var response = await Client.GetAsync($"{Path}?status=quoted");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var error = await response.Content.ReadFromJsonAsync<ErrorResponse>();
+        Assert.Equal("InvalidStatus", error?.Code);
+    }
+
+    [Fact]
     public async Task List_WithoutToken_Returns401()
     {
         var response = await Client.GetAsync(Path);

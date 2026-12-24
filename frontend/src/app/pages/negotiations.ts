@@ -4,12 +4,19 @@ import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { Subject, catchError, exhaustMap, map, merge, of, switchMap, timer } from 'rxjs';
-import { NegotiationItem, NegotiationListResponse, backendMessage } from '../core/api';
+import {
+  NegotiationItem,
+  NegotiationListResponse,
+  NegotiationStatus,
+  backendMessage,
+} from '../core/api';
 import { AuthService } from '../core/auth.service';
 import { ConfirmService } from '../core/confirm.service';
 import {
+  ALL_STATUSES,
   POLL_INTERVAL_MS,
   businessDateTime,
+  isNegotiationStatus,
   statusBadgeClass,
   statusLabel,
 } from '../core/negotiations';
@@ -19,6 +26,8 @@ export const PAGE_SIZES = [20, 30, 50, 100] as const;
 interface Query {
   page: number;
   pageSize: number;
+  /** RF-08: estado mostrado por el que se filtra; null = todos. */
+  status: NegotiationStatus | null;
 }
 
 type Result = { ok: true; res: NegotiationListResponse } | { ok: false; message: string };
@@ -33,6 +42,7 @@ interface Notice {
  * RF-F5: lista paginada de negociaciones. Un proveedor ve las suyas y un operador las de todos (lo decide el
  * backend, RN-19). Se consulta cada {@link POLL_INTERVAL_MS} ms para reflejar los cambios de estado sin recargar.
  * RF-F4: un proveedor confirma desde aqui una negociacion en QUOTED.
+ * RF-08: un operador filtra por estado; el backend filtra antes de paginar.
  */
 @Component({
   selector: 'app-negotiations',
@@ -59,9 +69,29 @@ interface Notice {
       </div>
     }
 
+    @if (isOperator()) {
+      <div class="list-filter">
+        <label for="status-filter">Estado</label>
+        <select id="status-filter" (change)="changeStatus($event)">
+          <option value="" [selected]="query().status === null">Todos</option>
+          @for (status of statuses; track status) {
+            <option [value]="status" [selected]="status === query().status">
+              {{ statusName(status) }}
+            </option>
+          }
+        </select>
+      </div>
+    }
+
     @if (response(); as res) {
       @if (res.totalItems === 0) {
-        <p class="muted">No hay negociaciones registradas.</p>
+        <p class="muted">
+          @if (query().status; as status) {
+            No hay negociaciones en estado {{ statusName(status) }}.
+          } @else {
+            No hay negociaciones registradas.
+          }
+        </p>
       } @else {
         <div class="table-wrap" [attr.aria-busy]="loading()">
           <table class="table table--stacked">
@@ -191,12 +221,13 @@ export class Negotiations {
   private readonly refresh$ = new Subject<void>();
 
   protected readonly pageSizes = PAGE_SIZES;
+  protected readonly statuses = ALL_STATUSES;
   protected readonly isOperator = computed(() => this.auth.user()?.role === 'OPERATOR');
   /** RF-F4: solo un proveedor confirma (RN-13). */
   protected readonly isSupplier = computed(() => this.auth.user()?.role === 'SUPPLIER');
   protected readonly notice = signal<Notice | null>(null);
 
-  protected readonly query = signal<Query>({ page: 1, pageSize: PAGE_SIZES[0] });
+  protected readonly query = signal<Query>({ page: 1, pageSize: PAGE_SIZES[0], status: null });
   protected readonly response = signal<NegotiationListResponse | null>(null);
   protected readonly error = signal<string | null>(null);
   /** true mientras se espera la primera respuesta de la pagina pedida. */
@@ -239,7 +270,7 @@ export class Negotiations {
   private fetch(q: Query) {
     return this.http
       .get<NegotiationListResponse>('/negotiations', {
-        params: { page: q.page, pageSize: q.pageSize },
+        params: { page: q.page, pageSize: q.pageSize, ...(q.status ? { status: q.status } : {}) },
       })
       .pipe(
         map((res): Result => ({ ok: true, res })),
@@ -280,7 +311,18 @@ export class Negotiations {
   protected changePageSize(event: Event): void {
     const pageSize = Number((event.target as HTMLSelectElement).value);
     if (!PAGE_SIZES.includes(pageSize as (typeof PAGE_SIZES)[number])) return;
-    this.query.set({ page: 1, pageSize });
+    this.query.update((q) => ({ ...q, page: 1, pageSize }));
+  }
+
+  /** RF-08: al cambiar el filtro se vuelve a la pagina 1. Solo el operador ve el selector. */
+  protected changeStatus(event: Event): void {
+    const value = (event.target as HTMLSelectElement).value;
+    if (value !== '' && !isNegotiationStatus(value)) return;
+    this.query.update((q) => ({ ...q, page: 1, status: value === '' ? null : value }));
+  }
+
+  protected statusName(status: NegotiationStatus): string {
+    return statusLabel(status);
   }
 
   protected label(item: NegotiationItem): string {

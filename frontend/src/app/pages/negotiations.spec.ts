@@ -45,13 +45,22 @@ describe('Negotiations: lista (RF-F5)', () => {
     )!;
   const headers = () =>
     Array.from(el.querySelectorAll('thead th')).map((th) => th.textContent!.trim());
-  const expectList = (p: number, size: number) =>
+  const expectList = (p: number, size: number, status: string | null = null) =>
     http.expectOne(
       (r) =>
         r.url === '/negotiations' &&
         r.params.get('page') === String(p) &&
-        r.params.get('pageSize') === String(size),
+        r.params.get('pageSize') === String(size) &&
+        r.params.get('status') === status,
     );
+  const statusFilter = () => el.querySelector<HTMLSelectElement>('#status-filter');
+  function selectStatus(value: string): void {
+    const select = statusFilter()!;
+    select.value = value;
+    select.dispatchEvent(new Event('change'));
+    render();
+    vi.advanceTimersByTime(0);
+  }
 
   function render(): void {
     TestBed.tick();
@@ -150,6 +159,69 @@ describe('Negotiations: lista (RF-F5)', () => {
     expect(el.querySelector('[role="alert"]')!.textContent).toContain(
       'El usuario no esta asociado a un proveedor',
     );
+  });
+
+  describe('filtro por estado (RF-08)', () => {
+    it('solo el operador ve el selector, con Todos y los ocho estados', () => {
+      setup('SUPPLIER');
+      expectList(1, 20).flush(page([item(7)]));
+      render();
+      expect(statusFilter()).toBeNull();
+
+      fixture.destroy();
+      TestBed.resetTestingModule();
+      setup('OPERATOR');
+      expectList(1, 20).flush(page([item(7)]));
+      render();
+      const options = Array.from(statusFilter()!.options).map((o) => o.textContent!.trim());
+      expect(options).toEqual([
+        'Todos',
+        'Cotizado',
+        'Confirmado',
+        'En desembolso',
+        'Desembolsado',
+        'Desembolso fallido',
+        'Cancelado',
+        'Cerrado',
+        'Vencido',
+      ]);
+    });
+
+    it('envia el estado, vuelve a la pagina 1 y conserva el tamaño de pagina', () => {
+      setup('OPERATOR');
+      expectList(1, 20).flush(page([item(1)], 1, 20, 45));
+      render();
+      button('Siguiente').click();
+      render();
+      vi.advanceTimersByTime(0);
+      expectList(2, 20).flush(page([item(2)], 2, 20, 45));
+      render();
+
+      selectStatus('EXPIRED');
+      expectList(1, 20, 'EXPIRED').flush(page([item(3, 'EXPIRED')], 1, 20, 1));
+      render();
+      expect(el.textContent).toContain('Página 1 de 1');
+
+      // El sondeo sigue usando el filtro.
+      vi.advanceTimersByTime(POLL_INTERVAL_MS);
+      expectList(1, 20, 'EXPIRED').flush(page([item(3, 'EXPIRED')], 1, 20, 1));
+
+      selectStatus('');
+      expectList(1, 20).flush(page([item(1)], 1, 20, 45));
+    });
+
+    it('indica cuando no hay negociaciones en el estado elegido y deja cambiar el filtro', () => {
+      setup('OPERATOR');
+      expectList(1, 20).flush(page([item(1)]));
+      render();
+
+      selectStatus('CLOSED');
+      expectList(1, 20, 'CLOSED').flush(page([]));
+      render();
+
+      expect(el.textContent).toContain('No hay negociaciones en estado Cerrado.');
+      expect(statusFilter()!.value).toBe('CLOSED');
+    });
   });
 
   describe('confirmar (RF-F4)', () => {

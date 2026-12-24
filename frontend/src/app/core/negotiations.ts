@@ -6,6 +6,22 @@ import { NegotiationEventDetail, NegotiationEventType, NegotiationStatus } from 
  */
 export const POLL_INTERVAL_MS = 3000;
 
+/** RN-13: todos los estados, en el orden del ciclo de vida. Son las opciones del filtro de la lista (RF-08). */
+export const ALL_STATUSES: readonly NegotiationStatus[] = [
+  'QUOTED',
+  'CONFIRMED',
+  'DISBURSING',
+  'DISBURSED',
+  'DISBURSEMENT_FAILED',
+  'CANCELLED',
+  'CLOSED',
+  'EXPIRED',
+];
+
+export function isNegotiationStatus(value: string): value is NegotiationStatus {
+  return (ALL_STATUSES as readonly string[]).includes(value);
+}
+
 /** Estados finales (RN-13: no tienen transiciones de salida). Una negociacion en uno de ellos ya no se consulta. */
 export const FINAL_STATUSES: readonly NegotiationStatus[] = [
   'DISBURSED',

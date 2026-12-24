@@ -298,4 +298,33 @@ public class NegotiationsTests
     {
         Assert.Equal(stored, Negotiation.DisplayStatusAt(stored, Now.AddHours(-1), Now));
     }
+
+    public static TheoryData<NegotiationStatus, int> StoredStatusAndMinutesUntilExpiry()
+    {
+        var data = new TheoryData<NegotiationStatus, int>();
+        foreach (var stored in Enum.GetValues<NegotiationStatus>())
+        foreach (var minutes in new[] { -1, 0, 1 })
+        {
+            data.Add(stored, minutes);
+        }
+        return data;
+    }
+
+    /// <summary>
+    /// RF-08: el filtro de la lista coincide con el estado mostrado. Para cada estado guardado y cada vigencia
+    /// (vencida, vence ahora, vigente), la negociacion entra en exactamente un filtro: el de DisplayStatusAt.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(StoredStatusAndMinutesUntilExpiry))]
+    public void HasDisplayStatusAt_MatchesOnlyTheDisplayedStatus(NegotiationStatus stored, int minutesUntilExpiry)
+    {
+        var negotiation = CreateNegotiationIn(stored);
+        negotiation.ExpiresAt = Now.AddMinutes(minutesUntilExpiry);
+        var displayed = Negotiation.DisplayStatusAt(stored, negotiation.ExpiresAt, Now);
+
+        var matching = Enum.GetValues<NegotiationStatus>()
+            .Where(filter => Negotiation.HasDisplayStatusAt(filter, Now).Compile()(negotiation));
+
+        Assert.Equal([displayed], matching);
+    }
 }

@@ -322,7 +322,7 @@ Un `BackgroundService` dentro del backend (`backend/src/Workers`) atiende los me
 
 En `DISBURSING` y `DISBURSEMENT_FAILED` el cupo y las facturas siguen reservados (RN-14).
 
-## Lista de negociaciones (RF-05)
+## Lista de negociaciones (RF-05, RF-08)
 
 `GET /negotiations` lista negociaciones de la más reciente a la más antigua por orden de creación (`id` descendente). No se ordena por `quotedAt` porque va en hora del negocio, y ese reloj vuelve a `Business__StartTime` al reiniciar el backend: una cotización nueva quedaría debajo de otras más viejas. A un proveedor solo le devuelve las suyas: el proveedor se toma del token (RN-19). A un operador le devuelve las de todos los proveedores. Cada elemento trae en `supplier` el nombre del proveedor.
 
@@ -335,6 +335,9 @@ Authorization: Bearer <token de proveedor u operador>
 |---|---|---|
 | `page` | Entero desde 1 | 1 |
 | `pageSize` | Entero de 1 a 100 | 20 |
+| `status` | Uno de `QUOTED`, `CONFIRMED`, `DISBURSING`, `DISBURSED`, `DISBURSEMENT_FAILED`, `CANCELLED`, `CLOSED`, `EXPIRED` (RF-08) | Sin filtro |
+
+El filtro `status` compara con el estado que se muestra, no con el guardado: `?status=EXPIRED` incluye las cotizaciones `QUOTED` ya vencidas y `?status=QUOTED` solo las vigentes. Se aplica antes de paginar, así que `totalItems` y `totalPages` cuentan solo las negociaciones filtradas. Un proveedor que lo use sigue viendo solo las suyas. En el frontend el selector de estado aparece solo a operadores; al cambiarlo la lista vuelve a la página 1.
 
 ```json
 {
@@ -361,7 +364,7 @@ Authorization: Bearer <token de proveedor u operador>
 
 Una cotización `QUOTED` cuya vigencia ya pasó se muestra como `EXPIRED` (RN-10); el estado guardado no cambia. `quotedAt` y `expiresAt` van en hora del negocio, como en `POST /quote_invoices`. Una página después de la última responde `200` con `items` vacío.
 
-Otras respuestas: `400` `InvalidPagination` (`page` o `pageSize` fuera de rango o no enteros), `401` sin token y `403` `UnauthorizedUser` si el usuario del token no es un operador ni un proveedor registrado.
+Otras respuestas: `400` `InvalidPagination` (`page` o `pageSize` fuera de rango o no enteros), `400` `InvalidStatus` (`status` no es uno de los estados de la tabla, escrito en mayúsculas), `401` sin token y `403` `UnauthorizedUser` si el usuario del token no es un operador ni un proveedor registrado.
 
 ## Detalle de una negociación (RF-04)
 
@@ -509,6 +512,7 @@ Lo que el enunciado no define y yo decidi:
 | RN-10 (cotización vencida) | Aún no hay un proceso que pase las cotizaciones vencidas a `EXPIRED`. | Una cotización `QUOTED` con `ExpiresAt` pasado deja de retener sus facturas: se pueden volver a cotizar y `GET /invoices` las muestra elegibles. |
 | RN-10 (estado en la lista) | No hay un proceso que pase las cotizaciones vencidas a `EXPIRED`, pero el proveedor debe verlas vencidas. | `GET /negotiations` muestra `EXPIRED` cuando una negociación sigue en `QUOTED` y su `expiresAt` ya pasó (`Negotiation.DisplayStatusAt`), con el mismo criterio que la retención de facturas. El estado guardado no cambia. |
 | RF-05 (paginación) | No se definen parámetros, tamaño de página ni orden. | `page` desde 1 y `pageSize` de 1 a 100 (20 por defecto); un valor fuera de rango o que no es entero responde 400 `InvalidPagination` en lugar de ajustarse en silencio. Orden: `id` descendente, que sigue el orden de creación sin depender del reloj del negocio. La respuesta incluye `totalItems` y `totalPages`. |
+| RF-08 (filtro por estado) | No se define si el filtro usa el estado guardado o el mostrado, ni qué hacer con un estado desconocido. | Se filtra por el estado mostrado (`Negotiation.HasDisplayStatusAt`, la misma regla que `DisplayStatusAt`): una `QUOTED` vencida aparece en `EXPIRED` y no en `QUOTED`. El filtro va antes de paginar. Un `status` que no es el nombre exacto de un estado (minúsculas, números u otro texto) responde 400 `InvalidStatus`; en blanco equivale a no filtrar, como `page` y `pageSize`. El alcance sigue saliendo del token: el proveedor que envía `status` solo filtra lo suyo. El frontend muestra el selector solo al operador. |
 | RF-05 / RF-F5 (operadores) | No se define si el operador puede ver la lista de negociaciones. | El operador ve las negociaciones de todos los proveedores; la lista incluye el nombre del proveedor (`supplier`) y el frontend muestra la columna Proveedor solo a operadores. |
 | RF-F5 (actualización sin recargar) | No se define el mecanismo para que el estado se actualice sin recargar. | Polling cada 3 segundos (`POLL_INTERVAL_MS` en `/frontend/src/app/core/negotiations.ts`). La lista consulta siempre la página visible; el detalle deja de consultar al llegar a un estado final (`DISBURSED`, `CANCELLED`, `CLOSED`, `EXPIRED`) o si responde 404. Una consulta no empieza mientras la anterior siga en curso. |
 | RF-F5 (horas) | No se define en qué zona horaria se muestran las fechas. | Se muestran tal como las entrega el backend (hora del negocio), sin convertir a la zona del navegador. |
@@ -547,7 +551,7 @@ Lo que el enunciado no define y yo decidi:
 - RF-F4: el backend no responde hoy `REQUEST_IN_PROGRESS` (una solicitud paralela con la misma clave espera y recibe la respuesta guardada); el frontend lo trata como reintentable por si cambia. La clave vive en `sessionStorage`: se pierde al cerrar la pestaña y no se comparte entre pestañas, así que confirmar la misma cotización desde dos pestañas usa dos claves (el backend responde `InvalidTransition` a la segunda).
 - RF-F3: el frontend no limita el lote a 50 facturas; si se seleccionan más, el modal muestra el error `InvalidBatchSize` del backend.
 - Un registro de idempotencia vencido solo se borra cuando alguien vuelve a usar su clave; los que nunca se repiten quedan en la tabla, que crece con cada escritura.
-- RF-05: `GET /negotiations` usa paginación por desplazamiento (`OFFSET`): si se crea una cotización mientras el cliente recorre las páginas, los elementos se corren y puede ver uno repetido. Tampoco hay un índice compuesto `(SupplierId, Id)` para la lista del proveedor (la del operador usa la llave primaria); con muchas negociaciones por proveedor convendría agregarlo.
+- RF-05: `GET /negotiations` usa paginación por desplazamiento (`OFFSET`): si se crea una cotización mientras el cliente recorre las páginas, los elementos se corren y puede ver uno repetido. Tampoco hay un índice compuesto `(SupplierId, Id)` para la lista del proveedor (la del operador usa la llave primaria); con muchas negociaciones por proveedor convendría agregarlo. Lo mismo para RF-08: no hay índice sobre `Status`, así que el filtro por estado recorre las negociaciones en orden de `Id`.
 - Reloj del negocio: al reiniciar el backend vuelve a `Business__StartTime`, pero `QuotedAt` y `ExpiresAt` guardados no cambian. Una cotización hecha antes del reinicio puede quedar con un vencimiento en el "futuro" y retener sus facturas, y mostrarse `QUOTED`, por tanto tiempo como llevaba corriendo el backend al cotizarla. La lista ya no depende de ese reloj para su orden.
 - RF-F5: el polling cada 3 segundos sigue corriendo aunque la pestaña esté en segundo plano, y en la lista mueve una página aunque todas sus negociaciones estén en estados finales. Con muchos usuarios conviene pausarlo con la pestaña oculta o pasar a notificaciones del servidor (SSE/WebSocket).
 - RN-20: `NegotiationEvents` solo recibe inserciones desde el código, pero la base todavía no impide `UPDATE` ni `DELETE` sobre la tabla.
