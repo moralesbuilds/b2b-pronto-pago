@@ -7,6 +7,7 @@ using ProntoPago.Backend.Services;
 using ProntoPago.Backend.Contracts;
 using ProntoPago.Backend.Data;
 using ProntoPago.Backend.Entities;
+using ProntoPago.Backend.Workers;
 
 namespace ProntoPago.Backend.Endpoints;
 
@@ -189,8 +190,11 @@ public static class Endpoints
     /// <item>404 "NegotiationNotFound": no existe o es de otro proveedor (misma respuesta en ambos casos).</item>
     /// <item>400 "InvalidRequest": cuerpo invalido. 400 / 422 de <see cref="IdempotencyService"/>: falta la
     /// Idempotency-Key o se reuso con otra ruta u otra negociacion.</item>
+    /// <item>400 "InvalidTreasurerMode": la cabecera X-TREASURER-MODE no es un modo de la tesoreria simulada.</item>
     /// <item>403 "UnauthorizedUser": quien confirma no es un proveedor. Sin token valido el middleware responde 401.</item>
     /// </list>
+    /// La cabecera opcional X-TREASURER-MODE se guarda con el mensaje del outbox y el proceso de desembolso la reenvia
+    /// a tesoreria.
     /// </summary>
     private static async Task<IResult> ConfirmQuoteAsync(
         HttpRequest request, ClaimsPrincipal principal, AppDbContext db, IdempotencyService idempotency,
@@ -214,12 +218,16 @@ public static class Endpoints
             return Results.BadRequest(new ErrorResponse("InvalidRequest",
                 "El cuerpo debe ser { \"negotiationId\": <id de la cotizacion> } con un entero mayor que 0"));
 
+        if (!TreasurerModes.TryParse(request.Headers[TreasurerModes.HeaderName], out var treasurerMode))
+            return Results.BadRequest(new ErrorResponse("InvalidTreasurerMode",
+                $"{TreasurerModes.HeaderName} debe ser uno de: {string.Join(", ", TreasurerModes.Allowed)}"));
+
         var negotiationId = body.NegotiationId.Value;
         var correlationId = CorrelationIdOf(request);
 
         // RN-18: la misma clave con otra negociacion es otro contenido: se rechaza en lugar de repetir la respuesta.
         return await idempotency.ExecuteAsync(request, supplierId,
-            token => confirmations.ConfirmAsync(supplierId, negotiationId, correlationId, token), ct,
+            token => confirmations.ConfirmAsync(supplierId, negotiationId, correlationId, token, treasurerMode), ct,
             requestContent: $"negotiationId={negotiationId}");
     }
 

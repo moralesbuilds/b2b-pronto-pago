@@ -93,25 +93,41 @@ Las variables se definen en `.env` (copia de `.env.example`, en la raíz del rep
 | `Business__StartTime` | Opcional. Hora inicial del reloj del negocio (ISO 8601 con desfase). El reloj arranca en esa hora al iniciar el backend y avanza al ritmo del reloj real; reiniciar el backend lo devuelve a esa hora. Determina "hoy" y por tanto la fecha valor (RN-02). Vacía = hora real | `2026-03-02T10:00:00-05:00` |
 | `Business__UtcOffset` | Opcional (por defecto `-05:00`). Zona horaria del negocio como desfase respecto a UTC; define qué día calendario es "hoy" | `-05:00` |
 | `Business__Holidays` | Festivos en formato `yyyy-MM-dd` separados por coma. No son días hábiles para RN-02. El backend no inicia si alguna fecha es inválida | `2026-03-09,2026-05-01` |
+| `Disbursement__TreasurerUrl` | Opcional (por defecto `http://localhost:5001`). URL de la tesorería que usa el worker de desembolsos. `backend/compose.yaml` la fija en `http://treasurer:8080` | `http://localhost:5001` |
+| `Disbursement__PollInterval` | Opcional (por defecto `00:00:02`). Espera del worker entre consultas a la cola cuando no hay mensajes pendientes | `00:00:02` |
+| `Disbursement__BatchSize` | Opcional (por defecto `10`). Mensajes que el worker toma de la cola en cada vuelta | `10` |
+| `Disbursement__MaxAttempts` | Opcional (por defecto `3`). Intentos de pago (POST) por ciclo (RN-16) | `3` |
+| `Disbursement__RetryBaseDelay` / `Disbursement__RetryBackoffFactor` | Opcionales (por defecto `00:00:02` y `2`). Espera tras el intento n: base × factor^(n−1) | `00:00:02` |
+| `Disbursement__StatusCheckDelay` | Opcional (por defecto `00:00:05`). Espera antes de volver a consultar un pago cuando tesorería tampoco respondió la consulta (RN-17) | `00:00:05` |
+| `Disbursement__RequestTimeout` / `Disbursement__LockDuration` | Opcionales (por defecto `00:00:10` y `00:01:00`). Tiempo máximo de una llamada a tesorería, y cuánto queda reservado un mensaje tomado. El backend no inicia si la reserva no supera 3 veces el tiempo máximo | `00:00:10` |
+| `Disbursement__Enabled` | Opcional (por defecto `true`). Con `false` el worker no arranca; las pruebas de integración lo apagan | `true` |
 
 ### Tesorería simulada
 
-Proceso aparte (`backend/treasurer`) que simula el servicio externo de tesorería, con su propio almacén SQLite. Su modo se configura con variables del shell al ejecutar compose (no se leen de `.env`):
+Proceso aparte (`backend/treasurer`) que simula el servicio externo de tesorería, con su propio almacén SQLite. Se configura en `.env`, que `backend/compose.yaml` le carga con `env_file` (igual que al backend):
 
 | Variable | Para qué sirve | Por defecto |
 |---|---|---|
-| `TREASURER_MODE` | `OK` (paga y confirma), `TRANSIENT_ERROR` (falla N veces por referencia con 503 y luego paga), `TIMEOUT_AFTER_SUCCESS` (paga pero corta la conexión sin responder), `PERMANENT_REJECTION` (rechaza con 422 sin pagar) | `OK` |
-| `TREASURER_TRANSIENT_FAILURES` | Cuántas veces falla cada referencia en `TRANSIENT_ERROR` antes de pagar | `2` |
-| `TREASURER_TIMEOUT_DELAY_SECONDS` | Cuánto retiene la solicitud en `TIMEOUT_AFTER_SUCCESS` antes de cortar la conexión | `30` |
+| `Treasurer__Mode` | `OK` (paga y confirma), `TRANSIENT_ERROR` (falla N veces por referencia con 503 y luego paga), `TIMEOUT_AFTER_SUCCESS` (paga pero corta la conexión sin responder), `PERMANENT_REJECTION` (rechaza con 422 sin pagar) | `OK` |
+| `Treasurer__TransientFailures` | Cuántas veces falla cada referencia en `TRANSIENT_ERROR` antes de pagar | `2` |
+| `Treasurer__TimeoutDelaySeconds` | Cuánto retiene la solicitud en `TIMEOUT_AFTER_SUCCESS` antes de cortar la conexión | `30` |
 
 ```bash
-TREASURER_MODE=TRANSIENT_ERROR docker compose -f backend/compose.yaml up -d treasurer
+docker compose -f backend/compose.yaml up -d --force-recreate treasurer   # aplica un cambio de .env
 ```
 
-Fuera de Docker las mismas opciones son `Treasurer__Mode`, `Treasurer__TransientFailures`, `Treasurer__TimeoutDelaySeconds` y `ConnectionStrings__Treasurer` (por defecto `Data Source=treasurer.db`).
+Para cambiar el modo en un solo escenario sin recrear el contenedor, envía la cabecera `X-TREASURER-MODE` en `POST /confirm_quote` (ver [Confirmar una cotización](#confirmar-una-cotización-rf-03)). Fuera de Docker la tesorería no lee `.env`: las mismas opciones se pasan como variables de entorno o en `backend/treasurer/appsettings.json`, junto con `ConnectionStrings__Treasurer` (por defecto `Data Source=treasurer.db`).
 
 - `POST /pay` con `{"reference": "NEG-1", "amount": 100.50}` ejecuta el pago según el modo. La cabecera `X-TREASURER-MODE` cambia el modo solo para esa solicitud.
 - `GET /pay/{reference}` devuelve `PAID` o `REJECTED` (404 si la referencia nunca se pagó ni se rechazó). `executions` cuenta los pagos realmente ejecutados con esa referencia: un valor mayor que 1 es un pago doble.
+- `GET /payment_events` devuelve el registro de actividad: una fila por cada `POST /pay` recibido, del más antiguo al más reciente, con `reference`, `amount`, `mode`, `outcome` (`PAID`, `TRANSIENT_ERROR`, `PAID_WITHOUT_RESPONSE`, `REJECTED`) y `receivedAt`. Con `?reference=NEG-1-...` solo los de esa referencia (lista vacía si no tiene). Sirve para ver los reintentos del backend: más de un `PAID` o `PAID_WITHOUT_RESPONSE` para una referencia es un pago doble.
+
+```json
+{ "total": 2, "events": [
+  { "id": 1, "reference": "NEG-1-3f2a...", "amount": 1980.92, "mode": "TRANSIENT_ERROR", "outcome": "TRANSIENT_ERROR", "receivedAt": "2026-12-24T11:30:32.65+00:00" },
+  { "id": 2, "reference": "NEG-1-3f2a...", "amount": 1980.92, "mode": "TRANSIENT_ERROR", "outcome": "PAID", "receivedAt": "2026-12-24T11:30:32.79+00:00" }
+] }
+```
 
 La tesorería no deduplica por referencia a propósito: cada éxito ejecuta un pago nuevo y queda en la tabla `Payments`, de modo que si el backend reintenta un pago que ya se hizo, el pago doble se ve. Cada solicitud a `POST /pay` queda además en `PaymentAttempts` con su modo y resultado.
 
@@ -258,6 +274,8 @@ Content-Type: application/json
 { "negotiationId": 1 }
 ```
 
+La cabecera opcional `X-TREASURER-MODE` (`OK`, `TRANSIENT_ERROR`, `TIMEOUT_AFTER_SUCCESS` o `PERMANENT_REJECTION`, sin distinguir mayúsculas) se guarda con el mensaje de desembolso y el worker la reenvía a la tesorería simulada en cada `POST /pay` y `GET /pay/{reference}`; sirve para reproducir los escenarios de tesorería sin reiniciarla. Un valor desconocido responde `400` `InvalidTreasurerMode` sin confirmar nada.
+
 Responde `202` con los valores guardados al cotizar (no se recalculan). `reservedAmount` es el cupo reservado: la suma del valor de las facturas, no del neto (RN-12):
 
 ```json
@@ -287,8 +305,22 @@ Si alguna factura ya no es válida responde `422` con `"result": "failed"` y los
 | `404` | `NegotiationNotFound` | No existe o es de otro proveedor (misma respuesta en ambos casos) |
 | `400` | `InvalidRequest` | El cuerpo no es `{ "negotiationId": <entero mayor que 0> }` |
 | `422` | `IdempotencyKeyReused` | La clave ya se usó en otra ruta o con otra negociación |
+| `400` | `InvalidTreasurerMode` | `X-TREASURER-MODE` no es un modo de la tesorería simulada |
 
 Sin token responde `401`; con un token de operador, `403` `UnauthorizedUser`.
+
+## Desembolso asíncrono (RF-10)
+
+Un `BackgroundService` dentro del backend (`backend/src/Workers`) atiende los mensajes `DISBURSE_NEGOTIATION` y paga el neto de la negociación (RN-07) en la tesorería. El estado se ve en `GET /negotiations/{id}`:
+
+| Lo que responde tesorería | Qué hace el worker | Estado |
+|---|---|---|
+| `POST /pay` 200 | El cupo pasa de reservado a utilizado | `DISBURSED` |
+| `POST /pay` 503 (o 429, 408) | Reintenta con la misma referencia tras 2 s y 4 s; consulta antes de cada reintento | `DISBURSED`, o `DISBURSEMENT_FAILED` al tercer error |
+| `POST /pay` 422 (u otro 4xx) | No reintenta | `DISBURSEMENT_FAILED` |
+| Sin respuesta (tiempo agotado, conexión cortada, otro 5xx) | Registra `PAYMENT_RESULT_UNKNOWN` y consulta `GET /pay/{reference}` antes de volver a pagar: `PAID` → `DISBURSED`, 404 → reintenta, sin respuesta → vuelve a consultar | `DISBURSING` hasta conocer el resultado |
+
+En `DISBURSING` y `DISBURSEMENT_FAILED` el cupo y las facturas siguen reservados (RN-14).
 
 ## Lista de negociaciones (RF-05)
 
@@ -455,7 +487,13 @@ Lo que el enunciado no define y yo decidi:
  
 | Regla | Ambigüedad | Lo que asumí |
 |---|---|---|
-| [RN-15] | [ ] | [ ] |
+| RN-15 (referencia de pago) | No se define cómo se identifica un pago ante tesorería. | Una referencia por negociación, `NEG-{id}-{guid}`, guardada en `Negotiations.DisbursementReference` en la misma transacción que pasa a `DISBURSING` y que nunca cambia (tampoco cuando un operador reintente). El sufijo aleatorio evita que, tras reiniciar la base del negocio sin borrar el almacén de tesorería, una negociación nueva con el mismo `id` encuentre pagos viejos. |
+| RN-15 (mensajes repetidos) | No se define qué pasa si hay dos mensajes de desembolso para la misma negociación. | Solo actúa el mensaje pendiente más antiguo de la negociación; los demás se marcan procesados sin efectos (`LastError` empieza con "Sin efectos"). Lo mismo un mensaje cuya negociación no está en `CONFIRMED` ni `DISBURSING`. |
+| RN-16 (qué es un intento) | No se define qué cuenta como intento ni qué es un error temporal. | Cada `POST /pay` cuenta como intento y se registra (`PAYMENT_ATTEMPTED`) antes de enviarlo; las consultas `GET /pay/{reference}` no cuentan. Error temporal: 503, 429 o 408. Rechazo definitivo: 422 u otro 4xx. Esperas: 2 s y luego 4 s (configurables). |
+| RN-17 (resultado desconocido) | No se define qué es "no responde" ni qué hacer si la consulta tampoco responde. | Desconocido: tiempo agotado (10 s), conexión cortada o un 5xx distinto de 503. Antes de reintentar se consulta `GET /pay/{reference}`; un 404 se toma como "no se pagó". Si la consulta tampoco responde, la negociación sigue en `DISBURSING` y se vuelve a consultar cada 5 s, sin límite: nunca pasa a `DISBURSEMENT_FAILED` con un resultado desconocido. Si al tercer intento el resultado queda desconocido y la consulta responde 404, pasa a `DISBURSEMENT_FAILED`. |
+| RN-13 (reintentos agotados) | `DISBURSEMENT_FAILED` "por reintentos agotados", pero un intento puede quedar desconocido. | Pasa a `DISBURSEMENT_FAILED` solo cuando el resultado es conocido: el último intento fue un error temporal, o tesorería confirma que no hay pago (404). |
+| RN-20 (eventos del desembolso) | No se define qué se registra durante el desembolso además de los cambios de estado. | Cada intento (`PAYMENT_ATTEMPTED`), error temporal (`PAYMENT_TRANSIENT_ERROR`), resultado desconocido (`PAYMENT_RESULT_UNKNOWN`) y consulta respondida (`PAYMENT_STATUS_CHECKED`) queda en `NegotiationEvents` con estado anterior y nuevo `DISBURSING`, actor `SYSTEM` y la correlación de la confirmación. Una consulta sin respuesta solo queda en los logs y en `OutboxMessages.LastError`, para no llenar la línea de tiempo si tesorería pasa mucho tiempo caída. Los eventos usan el reloj del negocio, como la cotización y la confirmación. |
+| RF-10 (`X-TREASURER-MODE`) | No se define cómo elegir el comportamiento de la tesorería por escenario. | `POST /confirm_quote` acepta la cabecera, la guarda en `OutboxMessages.TreasurerMode` y el worker la reenvía a tesorería. No forma parte del contenido que compara la idempotencia: repetir la clave con otro modo devuelve la respuesta guardada. |
 | RF-F1 (ingreso) | El enunciado pide un "mecanismo simple, a su elección" y no define cómo se autentican los usuarios. | `POST /signin` recibe solo el `username`; si existe en la tabla `Users` se emite un JWT firmado con su rol. No hay contraseña para mantener el flujo del demo sencillo. |
 | RN-19 (`/health`) | No se define qué es "saludable". | Saludable = el backend logra conectarse a la base de datos (200 `OK`); si no puede o tarda más de 3 s, responde 503 `Unhealthy`. `/health` y `/signin` son públicas; las demás rutas exigen un JWT válido. |
 | RN-08 (negociación activa) | No se define qué es una negociación activa. | Activa = `QUOTED`, `CONFIRMED`, `DISBURSING` o `DISBURSEMENT_FAILED` (`Negotiation.IsActive`). Los estados finales (`DISBURSED`, `CANCELLED`, `CLOSED`, `EXPIRED`) no retienen la factura. |
@@ -498,7 +536,12 @@ Lo que el enunciado no define y yo decidi:
 ## Limitaciones
  
 - RN-18: en `POST /quote_invoices` la idempotencia compara método y ruta, no el cuerpo. Repetir una clave con otras facturas devuelve la cotización anterior en lugar de un error. `POST /confirm_quote` sí compara su contenido (`negotiationId`).
-- RF-03: el mensaje `DISBURSE_NEGOTIATION` queda en `OutboxMessages`, pero todavía no hay un proceso que lo atienda: la negociación se queda en `CONFIRMED` con el cupo reservado.
+- RF-10: todavía no hay un endpoint para que el operador reintente (`DISBURSEMENT_FAILED → DISBURSING`) o cierre una negociación fallida; queda en `DISBURSEMENT_FAILED` con el cupo y las facturas reservados. Ese reintento debe agregar un mensaje nuevo al outbox (un ciclo nuevo de 3 intentos) y conservar la referencia.
+- RN-15: el pago único depende de que la reserva del mensaje (`Disbursement:LockDuration`, 60 s) no venza durante una consulta y un pago (hasta 2 × `RequestTimeout`, 20 s); el backend no inicia si no la supera 3 veces. Si un proceso se congelara más que eso en medio de un POST, otro podría consultar antes de que tesorería registre el pago y pagar de nuevo. Tesorería no deduplica por referencia, así que no hay una segunda barrera.
+- RN-17: un 404 de `GET /pay/{reference}` se toma como "no se pagó". Con una tesorería real que tardara en registrar un pago más que el tiempo de espera más la espera entre intentos, el reintento podría pagar dos veces.
+- `OutboxMessages.LockedUntil` es una columna de texto (ISO 8601 UTC) y se compara con `::timestamptz`; no tiene índice ni tipo de fecha. Tampoco hay un índice sobre los mensajes pendientes (`ProcessedAt IS NULL`, `NextAttemptAt`): con una cola grande la consulta que toma mensajes recorre la tabla.
+- La tesorería simulada carga el mismo `.env` que el backend, así que su contenedor también recibe `Jwt__Secret` y la contraseña de PostgreSQL aunque no los use. En un despliegue real cada servicio tendría sus propios secretos.
+- RN-17: si tesorería no responde nunca, la negociación se queda en `DISBURSING` y el worker la consulta cada 5 s indefinidamente; no hay alarma ni límite.
 - RN-20: como `NegotiationEvents`, `QuotaMovements` solo recibe inserciones desde el código; la base no impide `UPDATE` ni `DELETE`.
 - RF-F3: si el backend repite una cotización por idempotencia, devuelve el `quotedAt` original y el frontend cuenta la vigencia desde que recibe la repetición; puede mostrar hasta el tiempo transcurrido entre ambas solicitudes de más.
 - RF-F4: el backend no responde hoy `REQUEST_IN_PROGRESS` (una solicitud paralela con la misma clave espera y recibe la respuesta guardada); el frontend lo trata como reintentable por si cambia. La clave vive en `sessionStorage`: se pierde al cerrar la pestaña y no se comparte entre pestañas, así que confirmar la misma cotización desde dos pestañas usa dos claves (el backend responde `InvalidTransition` a la segunda).

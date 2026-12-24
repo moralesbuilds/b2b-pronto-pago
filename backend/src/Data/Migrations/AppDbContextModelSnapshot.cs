@@ -106,6 +106,9 @@ namespace ProntoPago.Backend.Data.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<string>("DisbursementReference")
+                        .HasColumnType("text");
+
                     b.Property<DateTimeOffset>("ExpiresAt")
                         .HasColumnType("timestamptz");
 
@@ -140,6 +143,9 @@ namespace ProntoPago.Backend.Data.Migrations
                         .HasColumnType("date");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("DisbursementReference")
+                        .IsUnique();
 
                     b.HasIndex("Payer");
 
@@ -279,6 +285,9 @@ namespace ProntoPago.Backend.Data.Migrations
 
                     b.Property<DateTimeOffset?>("ProcessedAt")
                         .HasColumnType("timestamptz");
+
+                    b.Property<string>("TreasurerMode")
+                        .HasColumnType("text");
 
                     b.HasKey("Id");
 

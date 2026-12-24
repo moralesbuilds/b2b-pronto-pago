@@ -29,10 +29,18 @@ public class OutboxMessage
 
     /// <summary>
     /// Hasta cuando el mensaje esta tomado por un proceso. Nulo si nadie lo tiene tomado.
+    /// Texto ISO 8601 en UTC; el proceso lo compara como timestamptz y lo usa ademas como marca de la reserva: solo
+    /// quien tomo el mensaje con ese valor puede cambiarlo.
     /// </summary>
     public string? LockedUntil { get; set; }
 
     public string? LastError { get; set; }
+
+    /// <summary>
+    /// Valor de la cabecera X-TREASURER-MODE con que se pidio la operacion que origino el mensaje. El proceso lo
+    /// reenvia a tesoreria. Nulo: tesoreria usa su modo configurado.
+    /// </summary>
+    public string? TreasurerMode { get; set; }
 
     /// <summary>
     /// La base lo inicia con now().

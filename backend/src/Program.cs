@@ -8,6 +8,7 @@ using ProntoPago.Backend.Auth;
 using ProntoPago.Backend.Services;
 using ProntoPago.Backend.Data;
 using ProntoPago.Backend.Endpoints;
+using ProntoPago.Backend.Workers;
 
 // Permite detectar archivos .env en directorio raiz o en el directorio actual
 Env.TraversePath().Load();
@@ -43,6 +44,27 @@ builder.Services.AddScoped(sp => new BusinessCalendar(sp.GetRequiredService<IOpt
 builder.Services.AddScoped<IdempotencyService>();
 builder.Services.AddScoped<QuoteService>();
 builder.Services.AddScoped<ConfirmQuoteService>();
+
+// RF-10: desembolso asincrono (Disbursement__*). Se valida al iniciar.
+builder.Services.AddOptions<DisbursementOptions>()
+    .BindConfiguration(DisbursementOptions.SectionName)
+    .Validate(o => Uri.TryCreate(o.TreasurerUrl, UriKind.Absolute, out _), "Disbursement:TreasurerUrl debe ser una URL absoluta")
+    .Validate(o => o.MaxAttempts >= 1, "Disbursement:MaxAttempts debe ser al menos 1")
+    .Validate(o => o.BatchSize >= 1, "Disbursement:BatchSize debe ser al menos 1")
+    .Validate(o => o.RequestTimeout > TimeSpan.Zero, "Disbursement:RequestTimeout debe ser mayor que 0")
+    .Validate(o => o.RetryBaseDelay >= TimeSpan.Zero && o.StatusCheckDelay >= TimeSpan.Zero && o.RetryBackoffFactor >= 1,
+        "Disbursement: las esperas no pueden ser negativas y RetryBackoffFactor debe ser al menos 1")
+    .Validate(o => o.IsLockLongEnough(), "Disbursement:LockDuration debe ser mayor que 3 veces RequestTimeout")
+    .ValidateOnStart();
+builder.Services.AddHttpClient<ITreasurerClient, TreasurerClient>((sp, http) =>
+{
+    var disbursement = sp.GetRequiredService<IOptions<DisbursementOptions>>().Value;
+    // La barra final hace que "pay" se resuelva como {TreasurerUrl}/pay.
+    http.BaseAddress = new Uri(disbursement.TreasurerUrl.TrimEnd('/') + "/");
+    http.Timeout = disbursement.RequestTimeout;
+});
+builder.Services.AddScoped<DisbursementProcessor>();
+builder.Services.AddHostedService<DisbursementWorker>();
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
 builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)

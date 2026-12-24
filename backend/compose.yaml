@@ -8,9 +8,14 @@
       - "5000:8080"
     env_file:
       - ../.env
+    environment:
+      # RF-10: el worker de desembolsos llama a la tesoreria por la red interna de compose.
+      Disbursement__TreasurerUrl: http://treasurer:8080
     depends_on:
       db:
         condition: service_healthy
+      treasurer:
+        condition: service_started
 
   treasurer:
     image: treasurer
@@ -20,10 +25,11 @@
     user: root
     ports:
       - "5001:8080"
+    # Treasurer__Mode, Treasurer__TransientFailures y Treasurer__TimeoutDelaySeconds se leen de .env; si faltan,
+    # la tesoreria usa sus valores por defecto (OK, 2, 30).
+    env_file:
+      - ../.env
     environment:
-      Treasurer__Mode: ${TREASURER_MODE:-OK}
-      Treasurer__TransientFailures: ${TREASURER_TRANSIENT_FAILURES:-2}
-      Treasurer__TimeoutDelaySeconds: ${TREASURER_TIMEOUT_DELAY_SECONDS:-30}
       ConnectionStrings__Treasurer: Data Source=/app/data/treasurer.db
     volumes:
       - treasurer_data:/app/data

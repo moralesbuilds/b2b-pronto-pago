@@ -103,6 +103,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             negotiation.Property(n => n.TotalNet).HasColumnType(MoneyType).IsRequired();
             negotiation.Property(n => n.QuotedAt).HasColumnType("timestamptz").IsRequired();
             negotiation.Property(n => n.ExpiresAt).HasColumnType("timestamptz").IsRequired();
+            negotiation.Property(n => n.DisbursementReference).HasColumnType("text");
+
+            // RN-15: una referencia de pago identifica a una sola negociacion.
+            negotiation.HasIndex(n => n.DisbursementReference).IsUnique();
 
             negotiation.HasOne<Payer>().WithMany()
                 .HasForeignKey(n => n.Payer).HasPrincipalKey(p => p.Code)
@@ -185,6 +189,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             message.Property(m => m.NextAttemptAt).HasColumnType("timestamptz").HasDefaultValueSql("now()").IsRequired();
             message.Property(m => m.LockedUntil).HasColumnType("text");
             message.Property(m => m.LastError).HasColumnType("text");
+            message.Property(m => m.TreasurerMode).HasColumnType("text");
             message.Property(m => m.CreatedAt).HasColumnType("timestamptz").HasDefaultValueSql("now()").IsRequired();
             message.Property(m => m.ProcessedAt).HasColumnType("timestamptz");
 

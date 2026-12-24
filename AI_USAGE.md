@@ -694,7 +694,44 @@ Decisiones mias:
 **Decisión:** Se conservo la logica basica para traer la informacion del cupo visible, el resto tuvo que ser retrabajado para que fuera consistente ya sea manualmente o retroalimentando el agente. \
 **Verificación:** Prueba manual de la UI, revision del codigo, ejecucion de pruebas automaticas.
 
-### 18. [Titulo corto] · [Fecha y hora en orden cronologico]
+### 18. Proceso asincrono de desembolso · 2026-12-24 05:25 AM
+**Herramienta:** Claude Code Opus 5.6 \
+**Prompt:**
+```text
+Implementar el proceso asincrono para desembolos de negociaciones confirmadas
+
+Requerimientos:
+- RF-10: Proceso asíncrono de desembolso con reintentos y manejo de resultado ambiguo.
+
+Reglas de negocio:
+- RN-07 (parte): Se paga el neto.
+- RN-13 (parte): CONFIRMED → DISBURSING; DISBURSING → DISBURSED (tesorería confirma); DISBURSING → DISBURSEMENT_FAILED (reintentos agotados o rechazo definitivo).
+- RN-14: En DISBURSING y DISBURSEMENT_FAILED el cupo y las facturas siguen reservados. En DISBURSED el cupo pasa a utilizado y las facturas a NEGOTIATED.
+- RN-15: El pago de una negociación ocurre como máximo una vez, aunque haya reintentos, mensajes repetidos o respuestas perdidas.
+- RN-16: Hasta 3 intentos por ciclo, con espera creciente (configurable). Un rechazo definitivo no se reintenta.
+- RN-17: Si tesorería no responde, el resultado es **desconocido**. Antes de reintentar hay que averiguar el estado real.
+- RN-20: Cada cambio de estado y cada movimiento de cupo deja un registro inalterable con quién, cuándo, de qué a qué estado y correlación, que también sale en los logs.
+
+Ya existe (no lo modifiques):
+- Tesorería: POST /pay y GET /pay/{reference}.
+- Tabla OutboxMessages; la confirmación ya inserta el mensaje.
+
+Decisiones mías:
+- Un BackgroundService toma mensajes con FOR UPDATE SKIP LOCKED y los reserva por un tiempo limitado.
+- La referencia es una por negociación, se guarda antes del primer POST y nunca cambia, ni cuando reintenta el operador.
+- Ninguna transacción queda abierta durante una llamada HTTP.
+- Si la negociación ya estaba en DISBURSING al tomar el mensaje, primero GET, luego POST.
+- Cada POST cuenta como intento y se registra antes de enviarlo. Los GET no cuentan.
+- Si el GET tampoco responde, sigue en DISBURSING y se programa otra consulta. Nunca pasa a DISBURSEMENT_FAILED con un resultado desconocido.
+- Un mensaje de una negociación que no está en CONFIRMED ni DISBURSING se marca como procesado, sin efectos.
+- Cada endpoint que sube un mensaje a la cola acepten el encabezado X-TREASURER-MODE, lo guarden en OutboxMessages y que se lo retransmitan a la tesorera cuando el mensaje sea procesado.
+```
+**Objetivo y contexto:** Se quiere implementar el flujo asincrono para las solicitudes de desembolso como un BackgroundService, se proveyo los requerimientos, reglas de negocio, lo que ya existe y las decisiones mias.  \
+**Resultado:** El agente devolvio el worker de desembolsos en @backend/src/Workers cumpliendo las decisiones mias, y encontro un caso que no habia tenido en cuenta: dos mensajes repetidos de la misma negociacion podian pagar dos veces, por lo que solo actua el mensaje pendiente mas antiguo. Agrego pruebas de integracion con una tesoreria falsa y pruebas unitarias. \
+**Decisión:** Se acepto los cambios despues de comprobar que los cambios funcionara. \
+**Verificación:** Ejecucion manual, lectura de codigo, ejecucion de pruebas automaticas.
+
+### 19. [Titulo corto] · [Fecha y hora en orden cronologico]
 **Herramienta:** Claude Code Opus 5.6 \
 **Prompt:**
 ```text

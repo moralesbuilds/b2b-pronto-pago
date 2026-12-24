@@ -10,4 +10,11 @@ public record PayResponse(string Reference, string Status, long PaymentId, decim
 /// </summary>
 public record PaymentStatusResponse(string Reference, string Status, int Executions, decimal TotalPaid, DateTimeOffset? LastPaidAt);
 
+/// <summary>
+/// Una solicitud POST /pay recibida: referencia, monto, modo con que se atendio y resultado.
+/// </summary>
+public record PaymentEventResponse(long Id, string Reference, decimal Amount, string Mode, string Outcome, DateTimeOffset ReceivedAt);
+
+public record PaymentEventListResponse(int Total, IReadOnlyList<PaymentEventResponse> Events);
+
 public record ErrorResponse(string Code, string Message);

@@ -19,6 +19,8 @@ public static class PaymentEndpoints
     {
         app.MapPost("/pay", PayAsync).WithName("Pay");
         app.MapGet("/pay/{reference}", GetPaymentAsync).WithName("GetPayment");
+        // Ruta aparte (no /pay/events) para no tapar una referencia que se llame "events".
+        app.MapGet("/payment_events", ListPaymentEventsAsync).WithName("ListPaymentEvents");
     }
 
     /// <summary>
@@ -132,6 +134,30 @@ public static class PaymentEndpoints
             return Results.Ok(new PaymentStatusResponse(reference, nameof(PaymentStatus.REJECTED), 0, 0m, null));
 
         return Results.NotFound(new ErrorResponse("PaymentNotFound", "No hay pagos con esa referencia"));
+    }
+
+    /// <summary>
+    /// 200 con el registro de actividad: una fila por cada POST /pay recibido (PaymentAttempts), con su modo y resultado
+    /// (PAID, TRANSIENT_ERROR, PAID_WITHOUT_RESPONSE, REJECTED), del mas antiguo al mas reciente. Con
+    /// <paramref name="reference"/> solo los de esa referencia (lista vacia si no tiene ninguno). Sirve para ver los
+    /// reintentos del backend y detectar un pago doble (mas de un PAID o PAID_WITHOUT_RESPONSE por referencia).
+    /// </summary>
+    private static async Task<IResult> ListPaymentEventsAsync(string? reference, AppDbContext db, CancellationToken ct)
+    {
+        var query = db.PaymentAttempts.AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(reference))
+        {
+            var trimmed = reference.Trim();
+            query = query.Where(a => a.Reference == trimmed);
+        }
+
+        // Orden por Id (orden de llegada): SQLite no ordena DateTimeOffset de forma nativa.
+        var events = await query
+            .OrderBy(a => a.Id)
+            .Select(a => new PaymentEventResponse(a.Id, a.Reference, a.Amount, a.Mode.ToString(), a.Outcome.ToString(), a.ReceivedAt))
+            .ToListAsync(ct);
+
+        return Results.Ok(new PaymentEventListResponse(events.Count, events));
     }
 
     private static bool TryResolveMode(HttpRequest request, TreasurerMode configured, out TreasurerMode mode)

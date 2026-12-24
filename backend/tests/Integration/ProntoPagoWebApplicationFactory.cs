@@ -40,6 +40,9 @@ public class ProntoPagoWebApplicationFactory : WebApplicationFactory<Program>, I
             ["Business:StartTime"] = "2026-03-02T10:00:00-05:00",
             ["Business:UtcOffset"] = "-05:00",
             ["Business:Holidays"] = "2026-03-09,2026-05-01",
+            // El worker de desembolsos no corre solo: las pruebas que lo necesitan ejecutan DisbursementProcessor a
+            // mano con una tesoreria simulada; asi los mensajes del outbox quedan pendientes en las demas pruebas.
+            ["Disbursement:Enabled"] = "false",
         }));
         builder.ConfigureTestServices(services =>
         {

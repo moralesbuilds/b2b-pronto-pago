@@ -25,8 +25,10 @@ public class ConfirmQuoteService(AppDbContext db, IBusinessClock clock, Business
     /// <param name="supplierId">Proveedor autenticado (Users.Id), tomado del token (RN-19).</param>
     /// <param name="negotiationId">Cotizacion a confirmar.</param>
     /// <param name="correlationId">RN-20: correlacion del evento, del movimiento de cupo y del mensaje del outbox.</param>
+    /// <param name="treasurerMode">Cabecera X-TREASURER-MODE ya validada; se guarda en el mensaje para que el proceso
+    /// de desembolso la reenvie a tesoreria. Nulo: tesoreria usa su modo configurado.</param>
     public async Task<IdempotentResult> ConfirmAsync(
-        long supplierId, long negotiationId, string correlationId, CancellationToken ct)
+        long supplierId, long negotiationId, string correlationId, CancellationToken ct, string? treasurerMode = null)
     {
         var now = clock.Now;
         var utcNow = now.ToUniversalTime();
@@ -152,6 +154,7 @@ public class ConfirmQuoteService(AppDbContext db, IBusinessClock clock, Business
             MessageType = OutboxMessageType.DISBURSE_NEGOTIATION,
             NegotiationId = negotiation.Id,
             CorrelationId = correlationId,
+            TreasurerMode = treasurerMode,
         });
 
         await db.SaveChangesAsync(ct);

@@ -52,6 +52,13 @@ public class Negotiation
 
     public DateTimeOffset ExpiresAt { get; set; }
 
+    /// <summary>
+    /// RN-15: referencia de pago ante tesoreria. Una por negociacion: se asigna con
+    /// <see cref="EnsureDisbursementReference"/> antes del primer POST /pay y nunca cambia, ni en reintentos del
+    /// proceso ni cuando un operador reintenta el desembolso. Nula hasta que empieza el desembolso.
+    /// </summary>
+    public string? DisbursementReference { get; private set; }
+
     public List<NegotiationInvoice> Invoices { get; set; } = [];
 
     public List<NegotiationEvent> Events { get; set; } = [];
@@ -98,6 +105,40 @@ public class Negotiation
             EventType = NegotiationEventType.STATUS_CHANGED,
             FromStatus = null,
             ToStatus = NegotiationStatus.QUOTED,
+            Actor = actor.ToString(),
+            OccurredAt = occurredAt,
+            CorrelationId = correlationId,
+        });
+    }
+
+    /// <summary>
+    /// RN-15: devuelve la referencia de pago y, si aun no tiene, la crea. El sufijo aleatorio evita chocar con pagos
+    /// de otra base (p. ej. si se reinicia la base del negocio pero no el almacen de tesoreria).
+    /// </summary>
+    public string EnsureDisbursementReference()
+    {
+        DisbursementReference ??= $"NEG-{Id}-{Guid.NewGuid():N}";
+        return DisbursementReference;
+    }
+
+    /// <summary>
+    /// RN-20: registra un evento del desembolso que no cambia el estado (intento de pago, error temporal, resultado
+    /// desconocido o consulta del estado en tesoreria). Solo en DISBURSING.
+    /// </summary>
+    public void RecordPaymentEvent(NegotiationEventType eventType, NegotiationActor actor, DateTimeOffset occurredAt,
+        string correlationId)
+    {
+        if (eventType == NegotiationEventType.STATUS_CHANGED)
+            throw new ArgumentException("Un cambio de estado se registra con TransitionTo.", nameof(eventType));
+        if (Status != NegotiationStatus.DISBURSING)
+            throw new InvalidOperationException($"Los eventos de pago solo se registran en DISBURSING (estado: {Status}).");
+
+        Events.Add(new NegotiationEvent
+        {
+            NegotiationId = Id,
+            EventType = eventType,
+            FromStatus = Status,
+            ToStatus = Status,
             Actor = actor.ToString(),
             OccurredAt = occurredAt,
             CorrelationId = correlationId,
