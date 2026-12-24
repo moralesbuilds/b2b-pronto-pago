@@ -58,47 +58,7 @@ public class DisbursementRecoveryService(AppDbContext db, IBusinessClock clock)
         if (error is not null)
             return error;
 
-        var negotiation = await db.Negotiations.AsNoTracking()
-            .Where(n => n.Id == negotiationId)
-            .Select(n => new { n.Payer })
-            .SingleAsync(ct);
-
-        var invoices = await db.Invoices
-            .FromSqlInterpolated($"""
-                SELECT * FROM "Invoices"
-                WHERE "Id" IN (SELECT "InvoiceId" FROM "NegotiationInvoices" WHERE "NegotiationId" = {negotiationId})
-                ORDER BY "Id"
-                FOR UPDATE
-                """)
-            .ToListAsync(ct);
-        foreach (var invoice in invoices)
-            invoice.Status = InvoiceStatus.AVAILABLE;
-
-        // RN-12: lo reservado fue la suma del valor de las facturas, con los valores de la cotizacion.
-        var amount = await db.NegotiationInvoices
-            .Where(ni => ni.NegotiationId == negotiationId)
-            .SumAsync(ni => ni.Amount, ct);
-
-        var released = await db.Database.ExecuteSqlInterpolatedAsync($"""
-            UPDATE "Payers"
-            SET "ReservedQuota" = "ReservedQuota" - {amount}
-            WHERE "Payer" = {negotiation.Payer} AND "ReservedQuota" >= {amount}
-            """, ct);
-        if (released == 0)
-            // Inconsistencia de datos, no un error del cliente: la excepcion deshace toda la transaccion.
-            throw new InvalidOperationException(
-                $"El cupo reservado del pagador {negotiation.Payer} no cubre {amount:0.00} de la negociacion {negotiationId}");
-
-        db.QuotaMovements.Add(new QuotaMovement
-        {
-            Payer = negotiation.Payer,
-            NegotiationId = negotiationId,
-            MovementType = QuotaMovementType.RELEASE,
-            Amount = amount,
-            Actor = Actor.ToString(),
-            OccurredAt = EventTime(),
-            CorrelationId = correlationId,
-        });
+        var amount = await NegotiationRelease.ReleaseAsync(db, negotiationId, Actor, EventTime(), correlationId, ct);
 
         await db.SaveChangesAsync(ct);
 
@@ -114,8 +74,6 @@ public class DisbursementRecoveryService(AppDbContext db, IBusinessClock clock)
         long negotiationId, NegotiationStatus to, string action, string correlationId, CancellationToken ct)
     {
         const NegotiationStatus from = NegotiationStatus.DISBURSEMENT_FAILED;
-        // RN-13: la maquina de estados sigue siendo la unica fuente de verdad de lo permitido.
-        NegotiationStateMachine.EnsureCanTransition(from, to, Actor);
 
         var fromName = from.ToString();
         var toName = to.ToString();

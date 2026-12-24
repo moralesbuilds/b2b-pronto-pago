@@ -221,6 +221,22 @@ public class NegotiationsTests
         Assert.Equal(eventsBefore, negotiation.Events);
     }
 
+    [Theory]
+    [InlineData(NegotiationStatus.QUOTED, NegotiationActor.SUPPLIER, new[] { NegotiationAction.CONFIRM })]
+    [InlineData(NegotiationStatus.CONFIRMED, NegotiationActor.SUPPLIER, new[] { NegotiationAction.CANCEL })]
+    [InlineData(NegotiationStatus.CONFIRMED, NegotiationActor.OPERATOR, new NegotiationAction[0])]
+    [InlineData(NegotiationStatus.DISBURSING, NegotiationActor.SUPPLIER, new NegotiationAction[0])]
+    [InlineData(NegotiationStatus.DISBURSEMENT_FAILED, NegotiationActor.OPERATOR,
+        new[] { NegotiationAction.RETRY, NegotiationAction.CLOSE })]
+    [InlineData(NegotiationStatus.DISBURSEMENT_FAILED, NegotiationActor.SUPPLIER, new NegotiationAction[0])]
+    [InlineData(NegotiationStatus.EXPIRED, NegotiationActor.SUPPLIER, new NegotiationAction[0])]
+    [InlineData(NegotiationStatus.CANCELLED, NegotiationActor.SUPPLIER, new NegotiationAction[0])]
+    public void AllowedActions_DependOnStatusAndActor(
+        NegotiationStatus status, NegotiationActor actor, NegotiationAction[] expected)
+    {
+        Assert.Equal(expected, NegotiationStateMachine.AllowedActions(status, actor));
+    }
+
     [Fact]
     public void NotAllowed_CoversEveryCombinationExceptTheAllowedOnes()
     {

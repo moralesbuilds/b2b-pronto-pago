@@ -45,6 +45,7 @@ builder.Services.AddScoped<IdempotencyService>();
 builder.Services.AddScoped<QuoteService>();
 builder.Services.AddScoped<ConfirmQuoteService>();
 builder.Services.AddScoped<DisbursementRecoveryService>();
+builder.Services.AddScoped<CancelNegotiationService>();
 
 // RF-10: desembolso asincrono (Disbursement__*). Se valida al iniciar.
 builder.Services.AddOptions<DisbursementOptions>()

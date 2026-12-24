@@ -144,7 +144,13 @@ export interface NegotiationEventDetail {
   correlationId: string;
 }
 
-/** GET /negotiations/{id}. Los eventos vienen del mas reciente al mas antiguo. */
+/** Accion que el usuario puede pedir sobre una negociacion (RN-13). */
+export type NegotiationAction = 'CONFIRM' | 'CANCEL' | 'RETRY' | 'CLOSE';
+
+/**
+ * GET /negotiations/{id}. Los eventos vienen del mas reciente al mas antiguo. `allowedActions`: lo que el usuario
+ * autenticado puede pedir ahora segun el estado y su rol; lo decide el backend (RN-19).
+ */
 export interface NegotiationDetail {
   id: number;
   status: NegotiationStatus;
@@ -158,6 +164,7 @@ export interface NegotiationDetail {
   expiresAt: string;
   invoices: NegotiationInvoiceDetail[];
   events: NegotiationEventDetail[];
+  allowedActions: NegotiationAction[];
 }
 
 /**
@@ -190,9 +197,10 @@ export interface AvailableQuota {
 }
 
 /**
- * POST /negotiations/{id}/retry (202) y POST /negotiations/{id}/close (200), solo para operadores (RF-09).
- * `status` es el estado nuevo: DISBURSING al reintentar o CLOSED al cerrar. `releasedAmount` solo al cerrar:
- * el cupo liberado (RN-12: suma del valor de las facturas).
+ * POST /negotiations/{id}/retry (202) y POST /negotiations/{id}/close (200), solo para operadores (RF-09), y
+ * POST /negotiations/{id}/cancel (200), solo para proveedores (RF-06). `status` es el estado nuevo: DISBURSING al
+ * reintentar, CLOSED al cerrar o CANCELLED al cancelar. `releasedAmount` al cerrar o cancelar: el cupo liberado
+ * (RN-12: suma del valor de las facturas).
  */
 export interface NegotiationActionResponse {
   negotiationId: number;

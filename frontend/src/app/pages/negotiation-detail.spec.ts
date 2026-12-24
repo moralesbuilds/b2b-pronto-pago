@@ -9,8 +9,9 @@ import { NegotiationDetail as Detail } from '../core/api';
 import { POLL_INTERVAL_MS } from '../core/negotiations';
 import { NegotiationDetail } from './negotiation-detail';
 
-function detail(status: Detail['status']): Detail {
+function detail(status: Detail['status'], allowedActions: Detail['allowedActions'] = []): Detail {
   return {
+    allowedActions,
     id: 7,
     status,
     payer: 'P-001',
@@ -254,5 +255,178 @@ describe('NegotiationDetail: confirmar (RF-F4)', () => {
 
     confirmButton()!.click();
     expect(http.expectOne('/confirm_quote').request.headers.get('Idempotency-Key')).toBe(key);
+  });
+});
+
+describe('NegotiationDetail: cancelar (RF-06)', () => {
+  let fixture: ComponentFixture<NegotiationDetail>;
+  let http: HttpTestingController;
+  let el: HTMLElement;
+
+  const cancelButton = () =>
+    Array.from(el.querySelectorAll<HTMLButtonElement>('.detail-summary__actions button')).find(
+      (b) => b.textContent!.includes('Cancelar negociación'),
+    );
+  const dialog = () => el.querySelector<HTMLDialogElement>('app-cancel-dialog dialog');
+  const submitButton = () => dialog()!.querySelector<HTMLButtonElement>('.btn--danger')!;
+
+  function render(): void {
+    TestBed.tick();
+    fixture.detectChanges();
+  }
+
+  function openDialog(): void {
+    cancelButton()!.click();
+    render();
+  }
+
+  beforeEach(() => {
+    // jsdom no implementa showModal/close del <dialog>.
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    };
+    HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+      this.removeAttribute('open');
+      this.dispatchEvent(new Event('close'));
+    };
+
+    vi.useFakeTimers();
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+        {
+          provide: AuthService,
+          useValue: { user: signal({ username: 'u', name: 'U', role: 'SUPPLIER' }) },
+        },
+        {
+          provide: ActivatedRoute,
+          useValue: { paramMap: of(convertToParamMap({ negotiationId: '7' })) },
+        },
+      ],
+    });
+    http = TestBed.inject(HttpTestingController);
+    fixture = TestBed.createComponent(NegotiationDetail);
+    el = fixture.nativeElement;
+    render();
+    vi.advanceTimersByTime(0);
+  });
+
+  afterEach(() => {
+    http.verify();
+    vi.useRealTimers();
+  });
+
+  it('solo muestra el boton si allowedActions incluye CANCEL', () => {
+    http.expectOne('/negotiations/7').flush(detail('CONFIRMED'));
+    render();
+    expect(cancelButton()).toBeUndefined();
+
+    vi.advanceTimersByTime(POLL_INTERVAL_MS);
+    http.expectOne('/negotiations/7').flush(detail('CONFIRMED', ['CANCEL']));
+    render();
+    expect(cancelButton()).toBeDefined();
+  });
+
+  it('pide confirmacion y no envia nada si se vuelve atras', () => {
+    http.expectOne('/negotiations/7').flush(detail('CONFIRMED', ['CANCEL']));
+    render();
+
+    openDialog();
+    expect(dialog()!.open).toBe(true);
+    expect(dialog()!.textContent).toContain('$2,469.25');
+
+    dialog()!.querySelector<HTMLButtonElement>('.btn--secondary')!.click();
+    render();
+    expect(dialog()).toBeNull();
+    http.expectNone('/negotiations/7/cancel');
+  });
+
+  it('cancela, deshabilita el boton mientras espera y consulta de nuevo', () => {
+    http.expectOne('/negotiations/7').flush(detail('CONFIRMED', ['CANCEL']));
+    render();
+    openDialog();
+
+    submitButton().click();
+    render();
+    expect(submitButton().disabled).toBe(true);
+    expect(submitButton().textContent).toContain('Cancelando');
+
+    const request = http.expectOne('/negotiations/7/cancel');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.headers.get('Idempotency-Key')).toBeTruthy();
+    request.flush({ negotiationId: 7, status: 'CANCELLED', releasedAmount: 2500.5 });
+    http.expectOne('/negotiations/7').flush(detail('CANCELLED'));
+    render();
+
+    expect(dialog()).toBeNull();
+    expect(cancelButton()).toBeUndefined();
+    expect(el.querySelector('.banner--success')!.textContent).toContain('Negociación cancelada');
+    expect(el.querySelector('.detail-header .badge')!.textContent).toContain('Cancelado');
+  });
+
+  it('tras una falla de red mantiene el dialogo y el reintento reusa la clave', () => {
+    http.expectOne('/negotiations/7').flush(detail('CONFIRMED', ['CANCEL']));
+    render();
+    openDialog();
+
+    submitButton().click();
+    const first = http.expectOne('/negotiations/7/cancel');
+    const key = first.request.headers.get('Idempotency-Key');
+    first.error(new ProgressEvent('error'), { status: 0 });
+    render();
+    expect(dialog()!.querySelector('[role="alert"]')!.textContent).toContain('no se duplicará');
+
+    submitButton().click();
+    expect(http.expectOne('/negotiations/7/cancel').request.headers.get('Idempotency-Key')).toBe(
+      key,
+    );
+  });
+
+  it('cada apertura del dialogo usa una clave nueva', () => {
+    http.expectOne('/negotiations/7').flush(detail('CONFIRMED', ['CANCEL']));
+    render();
+
+    openDialog();
+    submitButton().click();
+    const first = http.expectOne('/negotiations/7/cancel');
+    const key = first.request.headers.get('Idempotency-Key');
+    first.error(new ProgressEvent('error'), { status: 0 });
+    render();
+    dialog()!.querySelector<HTMLButtonElement>('.btn--secondary')!.click();
+    render();
+
+    openDialog();
+    submitButton().click();
+    expect(
+      http.expectOne('/negotiations/7/cancel').request.headers.get('Idempotency-Key'),
+    ).not.toBe(key);
+  });
+
+  it('ante InvalidTransition recarga la negociacion y avisa que el pago ya comenzo', () => {
+    http.expectOne('/negotiations/7').flush(detail('CONFIRMED', ['CANCEL']));
+    render();
+    openDialog();
+
+    submitButton().click();
+    http
+      .expectOne('/negotiations/7/cancel')
+      .flush(
+        {
+          code: 'InvalidTransition',
+          message: 'La negociacion esta en DISBURSING y no se puede cancelar',
+        },
+        { status: 409, statusText: 'Conflict' },
+      );
+    http.expectOne('/negotiations/7').flush(detail('DISBURSING'));
+    render();
+
+    expect(dialog()).toBeNull();
+    expect(cancelButton()).toBeUndefined();
+    expect(el.querySelector('[role="alert"]')!.textContent).toContain(
+      'El pago ya comenzó y no se puede cancelar',
+    );
+    expect(el.querySelector('.detail-header .badge')!.textContent).toContain('En desembolso');
   });
 });

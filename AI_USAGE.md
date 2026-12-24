@@ -790,16 +790,40 @@ Decisiones mías:
 **Decisión:** [Qué aceptó, qué modificó y qué descartó, y por qué.] \
 **Verificación:** [Prueba, lectura, ejecución, revisión de seguridad.]
 
-### 21. [Titulo corto] · [Fecha y hora en orden cronologico]
+### 21. Cancelar negociaciones confirmadas · 2026-12-24 7:20 AM
 **Herramienta:** Claude Code Opus 5.6 \
 **Prompt:**
 ```text
-El texto
+Permitir a los proveedores poder cancelar negociaciones que ellos han confirmado
+
+Requerimientos:
+- RF-06: Cancelar una negociación CONFIRMED.
+
+Reglas de negocio:
+- RN-12 (parte): El cupo reservado es la suma del valor de las facturas (no del neto).
+- RN-13 (parte): CONFIRMED → CANCELLED la hace el proveedor. Las transiciones no permitidas se rechazan sin cambiar nada.
+- RN-14 (parte): En CANCELLED se libera todo: cupo y facturas.
+- RN-18: Toda escritura exige Idempotency-Key. Misma clave y mismo contenido: misma respuesta, sin efectos nuevos. Misma clave y otro contenido: error. Sin clave: error.
+- RN-19: JWT obligatorio. Un proveedor solo ve lo suyo. El backend decide la autorización.
+- RN-20: Cada cambio de estado y cada movimiento de cupo deja un registro inalterable: quién, cuándo, de qué a qué estado y un identificador de correlación.
+
+Decisiones mías (backend):
+- POST /negotiations/{negotiationId}/cancel, solo para proveedores. los operadores recibe 403.
+- Una negociación ajena y una inexistente devuelven el mismo 404.
+- Realizar un update condicional UPDATE condicional (WHERE status = 'CONFIRMED'). Si no afecta filas:  TRANSITION_NOT_ALLOWED.
+- En la misma transacción: facturas de RESERVED a AVAILABLE, cupo liberado, movimiento RELEASE, historial y mensaje del outbox marcado como procesado.
+
+Decisiones mías (frontend):
+- El botón "Cancelar" aparece solo si allowedActions incluye CANCEL.
+- Pide confirmación antes de enviar y se deshabilita mientras hay una solicitud en curso.
+- La Idempotency-Key se crea al abrir la confirmación y se reutiliza en los reintentos.
+- Al terminar, actualiza la negociación, la lista y el cupo disponible.
+- Ante TRANSITION_NOT_ALLOWED, recarga la negociación y muestra: "El pago ya comenzó y no se puede cancelar".
 ```
-**Objetivo y contexto:** [Que queria lograr y que informacion le proporcione a la IA] \
-**Resultado:** [Qué le devolvió.] \
-**Decisión:** [Qué aceptó, qué modificó y qué descartó, y por qué.] \
-**Verificación:** [Prueba, lectura, ejecución, revisión de seguridad.]
+**Objetivo y contexto:** Se quiere implementar la capacidad para los proveedores de cancelar negociaciones confirmadas. Se proveyo de los requerimientos y reglas de negocios concreatas y de las decisiones para el backend y el frontend. \
+**Resultado:** El agente implemento POST /negotiations/{id}/cancel solo para proveedores con un UPDATE condicional desde CONFIRMED. En la misma transaccion libera facturas y cupo, registra el evento y marca procesado el mensaje del outbox. Por su cuenta extrajo la liberacion a NegotiationRelease para reutilizarla en el cierre y agrego allowedActions al detalle. Dejo una validacion con EnsureCanTransition que era una tautologia.  \
+**Decisión:** Se acepto el endpoint, la liberacion compartida y el dialogo de confirmacion en el frontend. Se mantuvo InvalidTransition en lugar de TRANSITION_NOT_ALLOWED por consistencia con los demas endpoints. Se le pidio quitar la validacion tautologica en los dos servicios porque el UPDATE condicional ya lo garantiza.  \
+**Verificación:** Verificacion manual con la UI, lectura de codigo, y ejecucion de pruebas automaticas.
 
 ## Errores de la IA
 - [respuestas incorrectas, inseguras o inventadas que encontró y cómo las detectó. Si

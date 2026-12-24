@@ -53,6 +53,11 @@ public static class Endpoints
             .RequireAuthorization();
         app.MapPost("/negotiations/{negotiationId:long}/close", CloseNegotiationAsync).WithName("CloseNegotiation")
             .RequireAuthorization();
+
+        // RF-06: el proveedor cancela una negociacion suya en CONFIRMED y libera todo (RN-14). Escritura: exige
+        // Idempotency-Key (RN-18). Solo para proveedores (RN-19).
+        app.MapPost("/negotiations/{negotiationId:long}/cancel", CancelNegotiationAsync).WithName("CancelNegotiation")
+            .RequireAuthorization();
     }
 
     private const int DefaultPageSize = 20;
@@ -297,6 +302,34 @@ public static class Endpoints
     }
 
     /// <summary>
+    /// RF-06: el proveedor cancela una negociacion suya en CONFIRMED, antes de que empiece el desembolso.
+    /// <list type="bullet">
+    /// <item>200: negociacion CANCELLED, facturas en AVAILABLE, cupo liberado (movimiento RELEASE, RN-20) y el
+    /// desembolso programado descartado.</item>
+    /// <item>409 "InvalidTransition": la negociacion no esta en CONFIRMED (p. ej. el desembolso ya comenzo, RN-13);
+    /// no se cambia nada.</item>
+    /// <item>404 "NegotiationNotFound": no existe o es de otro proveedor (misma respuesta en ambos casos, RN-19).</item>
+    /// <item>400 / 422 de <see cref="IdempotencyService"/>: falta la Idempotency-Key o se reuso con otra solicitud.</item>
+    /// <item>403 "UnauthorizedUser": quien cancela no es un proveedor, exista o no la negociacion. Sin token valido el
+    /// middleware responde 401.</item>
+    /// </list>
+    /// </summary>
+    private static async Task<IResult> CancelNegotiationAsync(
+        long negotiationId, HttpRequest request, ClaimsPrincipal principal, AppDbContext db,
+        IdempotencyService idempotency, CancelNegotiationService cancellations, CancellationToken ct)
+    {
+        var (supplierId, forbidden) = await ResolveSupplierAsync(principal, db, ct);
+        if (forbidden is not null)
+            return forbidden;
+
+        var correlationId = CorrelationIdOf(request);
+
+        // RN-18: la ruta ya identifica la negociacion; la misma clave en otra ruta es otro contenido.
+        return await idempotency.ExecuteAsync(request, supplierId,
+            token => cancellations.CancelAsync(supplierId, negotiationId, correlationId, token), ct);
+    }
+
+    /// <summary>
     /// RN-20: la traza W3C de la solicitud (respeta la cabecera traceparent) une los eventos con los logs.
     /// </summary>
     private static string CorrelationIdOf(HttpRequest request) =>
@@ -372,7 +405,8 @@ public static class Endpoints
 
     /// <summary>
     /// RF-04: detalle de una negociacion con sus facturas (montos y tasas guardados al cotizar) y su línea de tiempo
-    /// (RN-20), del evento más reciente al más antiguo (Id descendente).
+    /// (RN-20), del evento más reciente al más antiguo (Id descendente). allowedActions: las acciones que el usuario
+    /// puede pedir en el estado mostrado, según su rol (RN-13, RN-19); el endpoint de cada acción vuelve a validarla.
     /// <list type="bullet">
     /// <item>200 con el detalle. Un operador puede consultar cualquier negociacion; un proveedor solo las suyas (RN-19).</item>
     /// <item>404 "NegotiationNotFound": no existe o es de otro proveedor (misma respuesta en ambos casos).</item>
@@ -401,10 +435,12 @@ public static class Endpoints
 
         var now = clock.Now;
         var offset = now.Offset;
+        var status = Negotiation.DisplayStatusAt(negotiation.Status, negotiation.ExpiresAt, now);
+        var actor = supplierId is null ? NegotiationActor.OPERATOR : NegotiationActor.SUPPLIER;
 
         return Results.Ok(new NegotiationDetailResponse(
             negotiation.Id,
-            Negotiation.DisplayStatusAt(negotiation.Status, negotiation.ExpiresAt, now).ToString(),
+            status.ToString(),
             negotiation.Payer,
             negotiation.ValueDate,
             negotiation.TotalAmount,
@@ -418,7 +454,8 @@ public static class Endpoints
                 ni.Commission, ni.Net))],
             [.. negotiation.Events.Select(e => new NegotiationEventDetail(
                 e.Id, e.EventType.ToString(), e.FromStatus?.ToString(), e.ToStatus.ToString(), e.Actor,
-                e.OccurredAt.ToOffset(offset), e.CorrelationId))]));
+                e.OccurredAt.ToOffset(offset), e.CorrelationId))],
+            [.. NegotiationStateMachine.AllowedActions(status, actor).Select(a => a.ToString())]));
     }
 
     /// <summary>

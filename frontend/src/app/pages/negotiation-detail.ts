@@ -6,6 +6,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { Subject, catchError, exhaustMap, map, merge, of, switchMap, takeWhile, timer } from 'rxjs';
 import { NegotiationDetail as Detail, NegotiationEventDetail, backendMessage } from '../core/api';
 import { AuthService } from '../core/auth.service';
+import { CancelOutcome, CancelService } from '../core/cancel.service';
 import { ConfirmService } from '../core/confirm.service';
 import {
   POLL_INTERVAL_MS,
@@ -17,6 +18,7 @@ import {
   statusBadgeClass,
   statusLabel,
 } from '../core/negotiations';
+import { CancelDialog } from './cancel-dialog';
 
 type Result =
   | { kind: 'ok'; res: Detail }
@@ -26,11 +28,12 @@ type Result =
 /**
  * RF-F5: detalle de una negociacion con sus facturas y su linea de tiempo (RN-20). Se consulta cada
  * {@link POLL_INTERVAL_MS} ms hasta que llega a un estado final; un 404 (no existe o es ajena, RN-19) detiene
- * la consulta. RF-F4: un proveedor confirma desde el resumen una negociacion en QUOTED.
+ * la consulta. RF-F4: un proveedor confirma desde el resumen una negociacion en QUOTED. RF-06: un proveedor cancela
+ * una negociacion CONFIRMED si el backend incluye CANCEL en allowedActions.
  */
 @Component({
   selector: 'app-negotiation-detail',
-  imports: [CurrencyPipe, PercentPipe, RouterLink],
+  imports: [CurrencyPipe, PercentPipe, RouterLink, CancelDialog],
   template: `
     <a routerLink="/negociaciones" class="btn btn--ghost back-link">
       <span aria-hidden="true">←</span> Volver a negociaciones
@@ -120,7 +123,31 @@ type Result =
             <p class="muted detail-summary__hint">Reserva el cupo y las facturas.</p>
           </div>
         }
+        @if (canCancel()) {
+          <div class="detail-summary__actions">
+            <button
+              type="button"
+              class="btn btn--danger"
+              [disabled]="cancelOpen()"
+              (click)="cancelOpen.set(true)"
+            >
+              Cancelar negociación
+            </button>
+            <p class="muted detail-summary__hint">Solo mientras el desembolso no haya comenzado.</p>
+          </div>
+        }
       </div>
+
+      <!-- Fuera del @if de canCancel: si el desembolso empieza con el dialogo abierto, sigue abierto y el backend
+           responde InvalidTransition. -->
+      @if (cancelOpen()) {
+        <app-cancel-dialog
+          [negotiationId]="d.id"
+          [totalNet]="d.totalNet"
+          (finished)="onCancelled($event)"
+          (closed)="cancelOpen.set(false)"
+        />
+      }
 
       @if (d.status === 'QUOTED') {
         <p class="muted quote-note">
@@ -213,6 +240,7 @@ export class NegotiationDetail {
   private readonly http = inject(HttpClient);
   private readonly auth = inject(AuthService);
   private readonly confirmations = inject(ConfirmService);
+  private readonly cancellations = inject(CancelService);
   private readonly destroyRef = inject(DestroyRef);
   /** Pide una consulta inmediata (tras confirmar) sin esperar el siguiente intervalo. */
   private readonly refresh$ = new Subject<void>();
@@ -228,6 +256,11 @@ export class NegotiationDetail {
   protected readonly canConfirm = computed(
     () => this.auth.user()?.role === 'SUPPLIER' && this.detail()?.status === 'QUOTED',
   );
+  /** RF-06: el backend decide si se puede cancelar (RN-19); el frontend solo muestra el boton. */
+  protected readonly canCancel = computed(
+    () => this.detail()?.allowedActions?.includes('CANCEL') ?? false,
+  );
+  protected readonly cancelOpen = signal(false);
   protected readonly confirming = computed(() => {
     const id = this.detail()?.id;
     return id !== undefined && this.confirmations.pending().has(id);
@@ -263,6 +296,7 @@ export class NegotiationDetail {
           this.notFound.set(null);
           this.polling.set(true);
           this.notice.set(null);
+          this.cancelOpen.set(false);
           if (!Number.isSafeInteger(id) || id <= 0) {
             return of<Result>({ kind: 'notFound', message: 'La negociación no existe.' });
           }
@@ -310,6 +344,16 @@ export class NegotiationDetail {
         });
         this.refresh$.next();
       });
+  }
+
+  /**
+   * RF-06: resultado de la cancelacion (exito o rechazo de negocio). En ambos casos se consulta de inmediato: tras
+   * el exito para mostrar CANCELLED; ante InvalidTransition porque el desembolso ya comenzo y el estado cambio. El
+   * cupo lo refresca CancelService; la lista se vuelve a consultar al regresar a ella.
+   */
+  protected onCancelled(outcome: CancelOutcome): void {
+    this.notice.set({ ok: outcome.kind === 'ok', message: this.cancellations.message(outcome) });
+    this.refresh$.next();
   }
 
   private fetch(id: number) {

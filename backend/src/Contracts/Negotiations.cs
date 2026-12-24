@@ -30,7 +30,8 @@ public record NegotiationItem(
 /// <summary>
 /// RF-04: detalle de una negociacion con sus facturas y su linea de tiempo. Montos y tasas son los guardados al
 /// cotizar (no se recalculan). <c>Status</c> sigue el mismo criterio que <see cref="NegotiationItem"/> (RN-10).
-/// Las horas van en hora del negocio.
+/// Las horas van en hora del negocio. <c>AllowedActions</c>: acciones que el usuario autenticado puede pedir ahora
+/// (CONFIRM, CANCEL, RETRY, CLOSE), segun el estado mostrado y su rol (RN-13, RN-19).
 /// </summary>
 public record NegotiationDetailResponse(
     long Id,
@@ -44,7 +45,8 @@ public record NegotiationDetailResponse(
     DateTimeOffset QuotedAt,
     DateTimeOffset ExpiresAt,
     IReadOnlyList<NegotiationInvoiceDetail> Invoices,
-    IReadOnlyList<NegotiationEventDetail> Events);
+    IReadOnlyList<NegotiationEventDetail> Events,
+    IReadOnlyList<string> AllowedActions);
 
 /// <summary>
 /// Una factura de la negociacion con el calculo guardado al cotizar. <c>AnnualRate</c> es una fraccion (0.125 = 12,5 %).
@@ -73,9 +75,9 @@ public record NegotiationEventDetail(
     string CorrelationId);
 
 /// <summary>
-/// RF-09: resultado de una accion del operador sobre una negociacion en DISBURSEMENT_FAILED. <c>Status</c> es el
-/// estado nuevo: DISBURSING al reintentar (el desembolso queda programado, no se espera) o CLOSED al cerrar.
-/// <c>ReleasedAmount</c> solo al cerrar: el cupo liberado (RN-12: la suma del valor de las facturas).
+/// RF-09 / RF-06: resultado de una accion sobre una negociacion. <c>Status</c> es el estado nuevo: DISBURSING al
+/// reintentar (el desembolso queda programado, no se espera), CLOSED al cerrar o CANCELLED al cancelar.
+/// <c>ReleasedAmount</c> solo al cerrar o cancelar: el cupo liberado (RN-12: la suma del valor de las facturas).
 /// </summary>
 public record NegotiationActionResponse(
     long NegotiationId,
