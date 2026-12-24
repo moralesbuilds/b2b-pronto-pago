@@ -141,8 +141,8 @@ public class QuoteService(AppDbContext db, IBusinessClock clock, BusinessCalenda
     }
 
     /// <summary>
-    /// RN-10: la cotizacion vence a los 15 minutos o al cambiar el dia habil, lo que ocurra primero.
-    /// El dia habil cambia cuando cambia la fecha valor: a la medianoche (hora del negocio) que sigue a la fecha valor.
+    /// RN-10: la cotizacion vence a los 15 minutos o al cambiar el día habil, lo que ocurra primero.
+    /// El día habil cambia cuando cambia la fecha valor: a la medianoche (hora del negocio) que sigue a la fecha valor.
     /// Una cotizacion del sabado tiene fecha valor lunes, asi que solo la limitan los 15 minutos.
     /// </summary>
     public static DateTimeOffset ExpiresAt(DateTimeOffset now, DateOnly valueDate)

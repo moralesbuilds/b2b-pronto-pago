@@ -31,16 +31,16 @@ public static class Endpoints
         // RF-02: cotizar un lote de facturas. Es una escritura: exige Idempotency-Key (RN-18).
         app.MapPost("/quote_invoices", QuoteInvoicesAsync).WithName("QuoteInvoices").RequireAuthorization();
 
-        // RF-05: negociaciones del proveedor autenticado, paginadas.
+        // RF-05: negociaciones (las del proveedor autenticado o, para un operador, las de todos), paginadas.
         app.MapGet("/negotiations", ListNegotiationsAsync).WithName("ListNegotiations").RequireAuthorization();
 
-        // RF-04: detalle de una negociacion con su linea de tiempo de estados (RN-20).
+        // RF-04: detalle de una negociacion con su línea de tiempo de estados (RN-20).
         app.MapGet("/negotiations/{negotiationId:long}", GetNegotiationAsync).WithName("GetNegotiation")
             .RequireAuthorization();
     }
 
-    public const int DefaultPageSize = 20;
-    public const int MaxPageSize = 100;
+    private const int DefaultPageSize = 20;
+    private const int MaxPageSize = 100;
 
     /// <summary>
     /// Saludable (200 "OK") si el backend logra conectarse con la base de datos;
@@ -66,11 +66,11 @@ public static class Endpoints
 
     /// <summary>
     /// 200 con un token JWT firmado si el usuario existe; 401 "InvalidCredentials" si no existe,
-    /// si el nombre esta en blanco o si el cuerpo esta vacio o no es JSON valido.
+    /// si el nombre está en blanco o si el cuerpo esta vacio o no es JSON válido.
     /// </summary>
     private static async Task<IResult> SignInAsync(HttpRequest request, AppDbContext db, TokenService tokens, CancellationToken ct)
     {
-        // El cuerpo se lee a mano para responder 401 (y no 400/415) cuando falta o no es JSON valido.
+        // El cuerpo se lee a mano para responder 401 (y no 400/415) cuando falta o no es JSON válido.
         SignInRequest? body;
         try
         {
@@ -94,7 +94,7 @@ public static class Endpoints
 
     /// <summary>
     /// 200 con las facturas del proveedor autenticado, la fecha valor (RN-02), el plazo (RN-03) y la elegibilidad (RN-08).
-    /// 403 "UnauthorizedUser" si quien consulta no es un proveedor. Sin token valido el middleware responde 401.
+    /// 403 "UnauthorizedUser" si quien consulta no es un proveedor. Sin token válido el middleware responde 401.
     /// </summary>
     private static async Task<IResult> ListInvoicesAsync(
         ClaimsPrincipal principal, AppDbContext db, IBusinessClock clock, BusinessCalendar calendar, CancellationToken ct)
@@ -132,11 +132,11 @@ public static class Endpoints
     /// <summary>
     /// RF-02: cotiza un lote de facturas del proveedor autenticado.
     /// <list type="bullet">
-    /// <item>201 "ok": todas las facturas son validas; se guarda la negociacion en QUOTED con su evento (RN-20).</item>
+    /// <item>201 "ok": todas las facturas son válidas; se guarda la negociacion en QUOTED con su evento (RN-20).</item>
     /// <item>422 "failed": alguna factura falla; se explica cada una y no se guarda nada (RN-09).</item>
-    /// <item>400 "InvalidRequest" / "InvalidBatchSize": cuerpo invalido o lote fuera de 1 a 50 facturas.</item>
+    /// <item>400 "InvalidRequest" / "InvalidBatchSize": cuerpo inválido o lote fuera de 1 a 50 facturas.</item>
     /// <item>400 / 422 de <see cref="IdempotencyService"/>: falta la Idempotency-Key o se reuso en otra ruta.</item>
-    /// <item>403 "UnauthorizedUser": quien cotiza no es un proveedor. Sin token valido el middleware responde 401.</item>
+    /// <item>403 "UnauthorizedUser": quien cotiza no es un proveedor. Sin token válido el middleware responde 401.</item>
     /// </list>
     /// </summary>
     private static async Task<IResult> QuoteInvoicesAsync(
@@ -174,21 +174,30 @@ public static class Endpoints
     }
 
     /// <summary>
-    /// RF-05: negociaciones del proveedor autenticado, de la cotizacion mas reciente a la mas antigua
-    /// (QuotedAt descendente y luego Id descendente, para que las paginas sean estables).
+    /// RF-05: negociaciones de la más reciente a la más antigua por orden de creación (Id descendente). No se ordena
+    /// por QuotedAt porque está en hora del negocio y ese reloj retrocede al reiniciar el backend: una cotización
+    /// nueva quedaría debajo de otras más viejas. Un proveedor ve solo las suyas; un operador, las de todos los
+    /// proveedores (RN-19). Cada elemento trae el nombre del proveedor.
     /// <list type="bullet">
-    /// <item>200 con la pagina pedida; una pagina despues de la ultima viene sin elementos.</item>
+    /// <item>200 con la página pedida; una página después de la última viene sin elementos.</item>
     /// <item>400 "InvalidPagination": page no es un entero desde 1 o pageSize no es un entero de 1 a 100.</item>
-    /// <item>403 "UnauthorizedUser": quien consulta no es un proveedor. Sin token valido el middleware responde 401.</item>
+    /// <item>403 "UnauthorizedUser": el usuario no es operador ni un proveedor válido. Sin token válido el middleware responde 401.</item>
     /// </list>
     /// </summary>
     private static async Task<IResult> ListNegotiationsAsync(
         ClaimsPrincipal principal, AppDbContext db, IBusinessClock clock, string? page, string? pageSize,
         CancellationToken ct)
     {
-        var (supplierId, forbidden) = await ResolveSupplierAsync(principal, db, ct);
-        if (forbidden is not null)
-            return forbidden;
+        var query = db.Negotiations.AsNoTracking();
+
+        if (principal.FindFirstValue(AppClaims.Role) == nameof(UserRole.SUPPLIER))
+        {
+            var (supplierId, forbidden) = await ResolveSupplierAsync(principal, db, ct);
+            if (forbidden is not null)
+                return forbidden;
+
+            query = query.Where(n => n.SupplierId == supplierId);
+        }
 
         // Se leen como texto para responder con ErrorResponse (y no con el 400 vacio del enlace de parametros).
         if (!TryParsePositive(page, 1, out var pageNumber) ||
@@ -197,18 +206,21 @@ public static class Endpoints
                 $"page debe ser un entero desde 1 y pageSize un entero de 1 a {MaxPageSize}"));
 
         var now = clock.Now;
-        var query = db.Negotiations.AsNoTracking().Where(n => n.SupplierId == supplierId);
 
         var totalItems = await query.CountAsync(ct);
         var rows = await query
-            .OrderByDescending(n => n.QuotedAt)
-            .ThenByDescending(n => n.Id)
+            .Join(db.Users, n => n.SupplierId, u => u.Id, (n, u) => new { Negotiation = n, Supplier = u.Name })
+            .OrderByDescending(r => r.Negotiation.Id)
             .Skip((int)Math.Min((long)(pageNumber - 1) * size, int.MaxValue))
             .Take(size)
             .ToListAsync(ct);
 
-        var items = rows.Select(n => new NegotiationItem(
+        var items = rows.Select(r =>
+        {
+            var n = r.Negotiation;
+            return new NegotiationItem(
             n.Id,
+            r.Supplier,
             Negotiation.DisplayStatusAt(n.Status, n.ExpiresAt, now).ToString(),
             n.ValueDate,
             n.TotalAmount,
@@ -216,19 +228,20 @@ public static class Endpoints
             n.TotalCommission,
             n.TotalNet,
             n.QuotedAt.ToOffset(now.Offset),
-            n.ExpiresAt.ToOffset(now.Offset))).ToList();
+            n.ExpiresAt.ToOffset(now.Offset));
+        }).ToList();
 
         var totalPages = (int)Math.Ceiling(totalItems / (double)size);
         return Results.Ok(new NegotiationListResponse(pageNumber, size, totalItems, totalPages, items));
     }
 
     /// <summary>
-    /// RF-04: detalle de una negociacion con sus facturas (montos y tasas guardados al cotizar) y su linea de tiempo
-    /// (RN-20), del evento mas reciente al mas antiguo (Id descendente).
+    /// RF-04: detalle de una negociacion con sus facturas (montos y tasas guardados al cotizar) y su línea de tiempo
+    /// (RN-20), del evento más reciente al más antiguo (Id descendente).
     /// <list type="bullet">
     /// <item>200 con el detalle. Un operador puede consultar cualquier negociacion; un proveedor solo las suyas (RN-19).</item>
     /// <item>404 "NegotiationNotFound": no existe o es de otro proveedor (misma respuesta en ambos casos).</item>
-    /// <item>403 "UnauthorizedUser": el usuario no es operador ni un proveedor valido. Sin token valido el middleware responde 401.</item>
+    /// <item>403 "UnauthorizedUser": el usuario no es operador ni un proveedor válido. Sin token válido el middleware responde 401.</item>
     /// </list>
     /// </summary>
     private static async Task<IResult> GetNegotiationAsync(
@@ -292,7 +305,7 @@ public static class Endpoints
     }
 
     /// <summary>
-    /// RN-19: el proveedor se toma del token, nunca de la solicitud. Devuelve su Users.Id, o un 403 si quien
+    /// RN-19: el proveedor se toma del token, nunca de la solicitud. Devuelve su Users. Id, o un 403 si quien
     /// llama no es un proveedor o su codigo no corresponde a un usuario proveedor.
     /// </summary>
     private static async Task<(long SupplierId, IResult? Forbidden)> ResolveSupplierAsync(

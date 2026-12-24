@@ -60,7 +60,7 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
             ClockSkew = TimeSpan.FromSeconds(30),
         };
     });
-// RN-19: toda ruta exige un JWT valido salvo las marcadas con AllowAnonymous (/health, /signin).
+// RN-19: toda ruta exige un JWT válido salvo las marcadas con AllowAnonymous (/health, /signin).
 builder.Services.AddAuthorizationBuilder()
     .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
 
@@ -76,6 +76,9 @@ if (app.Configuration.GetValue("Database:MigrateOnStartup", defaultValue: true))
     var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await dbContext.Database.MigrateAsync();
 }
+
+// Fuerza a inicializar el reloj al arrancar el proceso, no con la primera solicitud
+app.Services.GetRequiredService<IBusinessClock>();
 
 app.UseAuthentication();
 app.UseAuthorization();

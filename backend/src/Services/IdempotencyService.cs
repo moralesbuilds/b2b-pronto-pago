@@ -17,7 +17,7 @@ public record IdempotentResult(int StatusCode, object? Body = null)
 /// <summary>
 /// RN-18 / RN-15: ejecuta una escritura como maximo una vez por (Idempotency-Key, usuario).
 /// <para>
-/// Flujo: valida la cabecera, abre una transaccion, reserva la clave con INSERT ... ON CONFLICT DO NOTHING,
+/// Flujo: válida la cabecera, abre una transaccion, reserva la clave con INSERT ... ON CONFLICT DO NOTHING,
 /// crea un savepoint, ejecuta la operacion y guarda su respuesta en la misma transaccion.
 /// Una solicitud paralela con la misma clave queda bloqueada en el INSERT hasta que la primera confirma,
 /// y luego recibe la respuesta guardada sin ejecutar la operacion.
@@ -26,7 +26,7 @@ public record IdempotentResult(int StatusCode, object? Body = null)
 /// <item>Respuesta 2xx: se confirman los cambios de la operacion y el registro.</item>
 /// <item>Respuesta de error (4xx/5xx): se deshacen los cambios hasta el savepoint y se confirma solo el registro;
 /// repetir la clave devuelve el mismo error.</item>
-/// <item>Excepcion: se deshace toda la transaccion (tambien el registro), para que el cliente pueda reintentar con la misma clave.</item>
+/// <item>Excepcion: se deshace toda la transaccion (también el registro), para que el cliente pueda reintentar con la misma clave.</item>
 /// </list>
 /// Un registro con mas de <see cref="RetentionPeriod"/> se borra al volver a usar su clave, que queda libre para una ejecucion nueva.
 /// </summary>

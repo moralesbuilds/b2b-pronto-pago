@@ -17,13 +17,16 @@ public class NegotiationsEndpointTests(ProntoPagoWebApplicationFactory factory) 
 
     private record TokenResponse(string Token);
     private record ErrorResponse(string Code, string Message);
-    private record Item(long Id, string Status, DateOnly ValueDate, decimal TotalAmount, decimal TotalDiscount,
+    private record Item(long Id, string Supplier, string Status, DateOnly ValueDate, decimal TotalAmount, decimal TotalDiscount,
         decimal TotalCommission, decimal TotalNet, DateTimeOffset QuotedAt, DateTimeOffset ExpiresAt);
     private record ListResponse(int Page, int PageSize, int TotalItems, int TotalPages, List<Item> Items);
 
+    private const string Supplier1Name = "Proveedor Andino Demo S.A.";
+    private const string Supplier2Name = "Distribuciones Litoral Demo Cía. Ltda.";
+
     private static readonly DateTimeOffset BusinessStart = new(2026, 3, 2, 10, 0, 0, TimeSpan.FromHours(-5));
 
-    // Negociaciones del proveedor 1, de la mas reciente a la mas antigua (orden esperado de la lista).
+    // Negociaciones del proveedor 1, de la ultima creada a la primera (orden esperado de la lista: Id descendente).
     private long _vigente;       // QUOTED, vence en 12 horas
     private long _empateMayor;   // QUOTED vencida; mismo QuotedAt que _empateMenor pero Id mayor
     private long _empateMenor;   // QUOTED vencida
@@ -71,16 +74,39 @@ public class NegotiationsEndpointTests(ProntoPagoWebApplicationFactory factory) 
         var list = await response.Content.ReadFromJsonAsync<ListResponse>();
         Assert.NotNull(list);
         Assert.Equal((1, 20, 4, 1), (list.Page, list.PageSize, list.TotalItems, list.TotalPages));
-        // QuotedAt descendente y, a igual QuotedAt, Id descendente. Nunca aparece la negociacion del proveedor 2.
+        // Id descendente (orden de creacion). Nunca aparece la negociacion del proveedor 2.
         Assert.Equal([_vigente, _empateMayor, _empateMenor, _confirmada], list.Items.Select(i => i.Id));
         Assert.DoesNotContain(list.Items, i => i.Id == _ajena);
 
         var first = list.Items[0];
-        Assert.Equal(new Item(_vigente, "QUOTED", new DateOnly(2026, 3, 2), 1000m, 10m, 5m, 985m,
+        Assert.Equal(new Item(_vigente, Supplier1Name, "QUOTED", new DateOnly(2026, 3, 2), 1000m, 10m, 5m, 985m,
             BusinessStart.AddMinutes(-1), BusinessStart.AddHours(12)), first);
         // Las horas vienen en hora del negocio, como en POST /quote_invoices.
         Assert.Equal(TimeSpan.FromHours(-5), first.QuotedAt.Offset);
         Assert.Equal(TimeSpan.FromHours(-5), first.ExpiresAt.Offset);
+    }
+
+    [Fact]
+    public async Task List_NegotiationCreatedAfterClockRewind_IsListedFirst()
+    {
+        // Al reiniciar el backend el reloj del negocio vuelve a Business__StartTime: una cotizacion nueva puede tener
+        // un QuotedAt anterior al de las que ya existen. La lista sigue el orden de creacion, no QuotedAt.
+        long nueva;
+        using (var scope = Factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var supplier1Id = (await db.Users.SingleAsync(u => u.Provider == "S-001")).Id;
+            var negotiation = NewNegotiation(supplier1Id, BusinessStart.AddHours(-5), 500m);
+            db.Negotiations.Add(negotiation);
+            await db.SaveChangesAsync();
+            nueva = negotiation.Id;
+        }
+
+        await SignInAsync("proveedor1@demo.test");
+
+        var list = await GetListAsync(Path);
+
+        Assert.Equal([nueva, _vigente, _empateMayor, _empateMenor, _confirmada], list.Items.Select(i => i.Id));
     }
 
     [Fact]
@@ -162,15 +188,17 @@ public class NegotiationsEndpointTests(ProntoPagoWebApplicationFactory factory) 
     }
 
     [Fact]
-    public async Task List_Operator_Returns403()
+    public async Task List_Operator_ReturnsNegotiationsOfAllSuppliersWithSupplierName()
     {
         await SignInAsync("operador@demo.test");
 
-        var response = await Client.GetAsync(Path);
+        var list = await GetListAsync(Path);
 
-        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-        var error = await response.Content.ReadFromJsonAsync<ErrorResponse>();
-        Assert.Equal("UnauthorizedUser", error?.Code);
+        // RN-19: el operador ve las de todos los proveedores, con el mismo orden que el proveedor.
+        Assert.Equal(5, list.TotalItems);
+        Assert.Equal([_ajena, _vigente, _empateMayor, _empateMenor, _confirmada], list.Items.Select(i => i.Id));
+        Assert.Equal(Supplier2Name, list.Items[0].Supplier);
+        Assert.All(list.Items.Skip(1), i => Assert.Equal(Supplier1Name, i.Supplier));
     }
 
     [Fact]
