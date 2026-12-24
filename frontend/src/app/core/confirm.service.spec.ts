@@ -3,6 +3,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Router, provideRouter } from '@angular/router';
 import { ConfirmOutcome, ConfirmService } from './confirm.service';
+import { QuotaService } from './quota.service';
 
 describe('ConfirmService (RF-F4, RN-18)', () => {
   let service: ConfirmService;
@@ -144,4 +145,48 @@ describe('ConfirmService (RF-F4, RN-18)', () => {
     expect(http.expectOne('/confirm_quote').request.headers.get('Idempotency-Key')).toBe('clave');
     http.expectNone('/confirm_quote');
   });
+
+  it('refresca la barra de cupo al confirmar, si ya se habia cargado (RF-F6)', () => {
+    const quota = TestBed.inject(QuotaService);
+    quota.load();
+    http.expectOne('/available_quota').flush(quotaBody('50000.00'));
+
+    send();
+    http
+      .expectOne('/confirm_quote')
+      .flush(
+        { result: 'ok', negotiationId: 5, invoices: [] },
+        { status: 202, statusText: 'Accepted' },
+      );
+
+    http.expectOne('/available_quota').flush(quotaBody('47994.00'));
+    expect(quota.quota()?.available).toBe('47994.00');
+  });
+
+  it('refresca la barra de cupo si el backend rechaza por cupo insuficiente', () => {
+    const quota = TestBed.inject(QuotaService);
+    quota.load();
+    http.expectOne('/available_quota').flush(quotaBody('500.00'));
+
+    send();
+    http
+      .expectOne('/confirm_quote')
+      .flush(
+        { code: 'InsufficientQuota', message: 'Sin cupo' },
+        { status: 422, statusText: 'Unprocessable Entity' },
+      );
+
+    http.expectOne('/available_quota').flush(quotaBody('100.00'));
+    expect(quota.quota()?.available).toBe('100.00');
+  });
+
+  it('no consulta el cupo si ninguna barra lo cargo', () => {
+    send();
+    http.expectOne('/confirm_quote').flush({ result: 'ok', negotiationId: 5, invoices: [] });
+    http.expectNone('/available_quota');
+  });
 });
+
+function quotaBody(available: string) {
+  return { payerId: 'P-001', limit: '50000.00', reserved: '0.00', used: '0.00', available };
+}

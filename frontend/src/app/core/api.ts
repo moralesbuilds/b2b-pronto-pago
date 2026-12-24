@@ -176,3 +176,15 @@ export interface ConfirmQuoteResponse {
   reservedAmount?: number;
   confirmedAt?: string;
 }
+
+/**
+ * GET /available_quota (RF-07). Los montos llegan como texto en USD con 2 decimales y ya calculados por el backend
+ * (RN-12: available = limit − reserved − used); el frontend solo les da formato.
+ */
+export interface AvailableQuota {
+  payerId: string;
+  limit: string;
+  reserved: string;
+  used: string;
+  available: string;
+}

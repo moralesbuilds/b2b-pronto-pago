@@ -18,6 +18,7 @@ import { InvoiceItem, QuoteInvoicesResponse, QuotedInvoice, backendMessage } fro
 import { AuthService } from '../core/auth.service';
 import { ConfirmService } from '../core/confirm.service';
 import { QuoteService } from '../core/quote.service';
+import { QuotaBar } from '../layout/quota-bar';
 
 type View =
   | { kind: 'confirm' }
@@ -33,7 +34,7 @@ type View =
  */
 @Component({
   selector: 'app-quote-dialog',
-  imports: [CurrencyPipe, DecimalPipe, PercentPipe],
+  imports: [CurrencyPipe, DecimalPipe, PercentPipe, QuotaBar],
   template: `
     <dialog
       #dialog
@@ -46,6 +47,7 @@ type View =
       <header class="dialog__header">
         <h2 id="quote-title" #title tabindex="-1">{{ heading() }}</h2>
       </header>
+      <app-quota-bar />
 
       <div aria-live="polite" aria-atomic="true" class="visually-hidden">{{ announcement() }}</div>
 

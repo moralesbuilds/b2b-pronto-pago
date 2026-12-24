@@ -10,6 +10,7 @@ import {
   backendMessage,
 } from './api';
 import { IDEMPOTENCY_HEADER } from './quote.service';
+import { QuotaService } from './quota.service';
 
 /** Prefijo de la clave de idempotencia guardada en sessionStorage: `confirm:{negotiationId}`. */
 export const CONFIRM_KEY_PREFIX = 'confirm:';
@@ -43,6 +44,7 @@ export type ConfirmOutcome =
 export class ConfirmService {
   private readonly http = inject(HttpClient);
   private readonly router = inject(Router);
+  private readonly quota = inject(QuotaService);
 
   private readonly pendingIds = signal<ReadonlySet<number>>(new Set());
   /** Negociaciones con una solicitud en curso (confirmacion o consulta al recargar). */
@@ -72,6 +74,12 @@ export class ConfirmService {
         catchError((err: unknown) => of(this.toOutcome(err))),
         map((outcome) => {
           if (outcome.kind !== 'retry') this.forgetKey(negotiationId);
+          // RF-F6: al confirmar (o si el backend dice que no hay cupo) la barra muestra el cupo actualizado.
+          if (
+            outcome.kind === 'ok' ||
+            (outcome.kind === 'rejected' && outcome.code === 'InsufficientQuota')
+          )
+            this.quota.refreshIfLoaded();
           return outcome;
         }),
         finalize(() => this.setPending(negotiationId, false)),

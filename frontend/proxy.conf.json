@@ -3,5 +3,6 @@
   "/invoices": { "target": "http://localhost:5000", "secure": false, "changeOrigin": true },
   "/quote_invoices": { "target": "http://localhost:5000", "secure": false, "changeOrigin": true },
   "/confirm_quote": { "target": "http://localhost:5000", "secure": false, "changeOrigin": true },
-  "/negotiations": { "target": "http://localhost:5000", "secure": false, "changeOrigin": true }
+  "/negotiations": { "target": "http://localhost:5000", "secure": false, "changeOrigin": true },
+  "/available_quota": { "target": "http://localhost:5000", "secure": false, "changeOrigin": true }
 }

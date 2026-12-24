@@ -1,5 +1,6 @@
 import { Component, ElementRef, afterNextRender, input, output, viewChild } from '@angular/core';
 import { InvoiceItem } from '../core/api';
+import { QuotaBar } from '../layout/quota-bar';
 
 /**
  * Muestra las razones por las que una factura no es elegible, tal como las manda el backend
@@ -7,6 +8,7 @@ import { InvoiceItem } from '../core/api';
  */
 @Component({
   selector: 'app-reasons-dialog',
+  imports: [QuotaBar],
   template: `
     <dialog
       #dialog
@@ -18,6 +20,7 @@ import { InvoiceItem } from '../core/api';
       <header class="dialog__header">
         <h2 id="reasons-title" tabindex="-1">Factura {{ invoice().invoice }} no elegible</h2>
       </header>
+      <app-quota-bar />
 
       <div class="dialog__body">
         <p id="reasons-intro">

@@ -5,35 +5,42 @@ import { filter } from 'rxjs';
 import { AuthService } from '../core/auth.service';
 import { ConfirmService } from '../core/confirm.service';
 import { MENU } from '../core/menu';
+import { QuotaService } from '../core/quota.service';
+import { QuotaBar } from './quota-bar';
 
 /** Layout de las paginas privadas: barra de titulo, menu lateral por rol y contenido. */
 @Component({
   selector: 'app-layout',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, QuotaBar],
   template: `
     <a class="skip-link" href="#contenido" (click)="focusMain($event)">Saltar al contenido</a>
 
-    <header class="topbar">
-      <div class="topbar__start">
-        <button
-          type="button"
-          class="btn btn--ghost menu-toggle"
-          aria-controls="menu-lateral"
-          [attr.aria-expanded]="menuOpen()"
-          (click)="menuOpen.set(!menuOpen())"
-        >
-          <span aria-hidden="true">☰</span>
-          <span class="visually-hidden">{{ menuOpen() ? 'Cerrar menu' : 'Abrir menu' }}</span>
-        </button>
-        <a routerLink="/" class="brand">ProntoPago</a>
-      </div>
-      <div class="topbar__end">
-        <span class="user-name" title="{{ user()?.username }}">{{ user()?.name }}</span>
-        <button type="button" class="btn btn--secondary signout--topbar" (click)="auth.signOut()">
-          Cerrar sesion
-        </button>
-      </div>
-    </header>
+    <div class="app-header">
+      <header class="topbar">
+        <div class="topbar__start">
+          <button
+            type="button"
+            class="btn btn--ghost menu-toggle"
+            aria-controls="menu-lateral"
+            [attr.aria-expanded]="menuOpen()"
+            (click)="menuOpen.set(!menuOpen())"
+          >
+            <span aria-hidden="true">☰</span>
+            <span class="visually-hidden">{{ menuOpen() ? 'Cerrar menu' : 'Abrir menu' }}</span>
+          </button>
+          <a routerLink="/" class="brand">ProntoPago</a>
+        </div>
+        <div class="topbar__end">
+          <span class="user-name" title="{{ user()?.username }}">{{ user()?.name }}</span>
+          <button type="button" class="btn btn--secondary signout--topbar" (click)="auth.signOut()">
+            Cerrar sesion
+          </button>
+        </div>
+      </header>
+
+      <!-- RF-F6: cupo del pagador, fijo debajo de la barra de titulo. -->
+      <app-quota-bar />
+    </div>
 
     <div class="shell">
       <nav
@@ -81,6 +88,9 @@ export class Layout {
   });
 
   constructor() {
+    // RF-07 / RF-F6: ambos roles ven el cupo del pagador.
+    inject(QuotaService).load();
+
     // RF-F4: al recargar se retoman las confirmaciones que quedaron sin respuesta.
     if (this.user()?.role === 'SUPPLIER') inject(ConfirmService).resumePending();
 
