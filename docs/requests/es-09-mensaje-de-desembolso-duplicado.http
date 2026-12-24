@@ -1,0 +1,102 @@
+### ES-09: mensaje de desembolso duplicado
+#
+# Escenario: el mismo mensaje de desembolso llega dos veces.
+# Resultado esperado: sin segundo pago ni cambios de estado.
+#
+# Preparación, desde la raíz del repositorio. El primer comando BORRA los datos locales (negocio y tesorería):
+#   docker compose -f backend/compose.yaml down -v --remove-orphans
+#   docker compose -f backend/compose.yaml run -d --build --service-ports -e Business__StartTime=2026-03-02T10:00:00-05:00 backend
+#
+# Formato: extensión REST Client de VS Code (humao.rest-client). Envía las solicitudes en orden, de arriba abajo.
+# Ninguna ruta de la API repite el mensaje: se duplica con SQL en la tabla OutboxMessages.
+# Factura: INV-001 (10000.00), de S-001.
+
+# --- Variables ---
+@baseUrl = http://localhost:5000
+@tesoreriaUrl = http://localhost:5001
+@proveedor1 = proveedor1@demo.test
+@tokenProveedor1 = {{signinProveedor1.response.body.$.token}}
+@negociacion = {{cotizar.response.body.$.negotiationId}}
+@referencia = {{pagos.response.body.$.events[0].reference}}
+
+
+### Ingreso como proveedor S-001 -> 200 { "token": "..." }
+# @name signinProveedor1
+POST {{baseUrl}}/signin
+Content-Type: application/json
+
+{
+    "username": "{{proveedor1}}"
+}
+
+
+### Cotizar -> 201
+# Mira: result = ok
+# @name cotizar
+POST {{baseUrl}}/quote_invoices
+Authorization: Bearer {{tokenProveedor1}}
+Idempotency-Key: {{$guid}}
+Content-Type: application/json
+
+{
+    "invoices": ["INV-001"]
+}
+
+
+### Confirmar con tesorería OK -> 202
+# Mira: status = CONFIRMED
+POST {{baseUrl}}/confirm_quote
+Authorization: Bearer {{tokenProveedor1}}
+Idempotency-Key: {{$guid}}
+X-TREASURER-MODE: OK
+Content-Type: application/json
+
+{
+    "negotiationId": {{negociacion}}
+}
+
+
+### Comprobar que el primer mensaje ya se procesó -> 200
+# Espera 5 s antes de enviarla, o repítela hasta ver DISBURSED.
+# Mira: status = DISBURSED
+# Línea de tiempo (events, de abajo arriba): QUOTED, CONFIRMED, DISBURSING, PAYMENT_ATTEMPTED, DISBURSED
+GET {{baseUrl}}/negotiations/{{negociacion}}
+Authorization: Bearer {{tokenProveedor1}}
+
+
+### Acción: duplicar el mensaje (SQL, en una terminal)
+# 1. Abre psql desde la raíz del repositorio:
+#   docker compose -f backend/compose.yaml exec db sh -c 'psql -U $POSTGRES_USER -d $POSTGRES_DB'
+# 2. Pega esta línea, sin el # inicial. Responde INSERT 0 1:
+#   INSERT INTO "OutboxMessages" ("MessageType", "NegotiationId", "CorrelationId", "TreasurerMode") SELECT "MessageType", "NegotiationId", "CorrelationId", "TreasurerMode" FROM "OutboxMessages" ORDER BY "Id" LIMIT 1;
+
+
+### Comprobar que el duplicado se atendió (SQL, en la misma sesión de psql)
+# Espera 5 s y pega esta línea, sin el # inicial:
+#   SELECT "Id", "NegotiationId", "Attempts", "ProcessedAt" IS NOT NULL AS procesado, "LastError" FROM "OutboxMessages" ORDER BY "Id";
+# Salen dos filas de la misma negociación. La segunda tiene Attempts 0, procesado t y LastError "Sin efectos: ...".
+
+
+### Verificar la negociación: igual que antes del duplicado -> 200
+# Mira: status = DISBURSED
+# Línea de tiempo (events, de abajo arriba): QUOTED, CONFIRMED, DISBURSING, PAYMENT_ATTEMPTED, DISBURSED
+GET {{baseUrl}}/negotiations/{{negociacion}}
+Authorization: Bearer {{tokenProveedor1}}
+
+
+### Verificar el cupo: utilizado una vez -> 200
+# Mira: reserved = 0.00; used = 10000.00
+GET {{baseUrl}}/available_quota
+Authorization: Bearer {{tokenProveedor1}}
+
+
+### Obtener la referencia de pago -> 200
+# El backend no expone la referencia; se toma del registro de actividad de la tesorería.
+# Mira: total = 1; events[0].outcome = PAID
+# @name pagos
+GET {{tesoreriaUrl}}/payment_events
+
+
+### Verificar el pago: uno solo -> 200
+# Mira: status = PAID; executions = 1
+GET {{tesoreriaUrl}}/pay/{{referencia}}

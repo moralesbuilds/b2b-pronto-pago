@@ -1,0 +1,81 @@
+### ES-01: lote válido con tesorería OK
+#
+# Escenario: lote válido con tesorería OK.
+# Resultado esperado: DISBURSED. Cupo pasa a utilizado. Un solo pago.
+#
+# Preparación, desde la raíz del repositorio. El primer comando BORRA los datos locales (negocio y tesorería):
+#   docker compose -f backend/compose.yaml down -v --remove-orphans
+#   docker compose -f backend/compose.yaml run -d --build --service-ports -e Business__StartTime=2026-03-02T10:00:00-05:00 backend
+#
+# Formato: extensión REST Client de VS Code (humao.rest-client). Envía las solicitudes en orden, de arriba abajo.
+# Facturas: INV-001 (10000.00) e INV-002 (2500.50), de S-001.
+
+# --- Variables ---
+@baseUrl = http://localhost:5000
+@tesoreriaUrl = http://localhost:5001
+@proveedor1 = proveedor1@demo.test
+@tokenProveedor1 = {{signinProveedor1.response.body.$.token}}
+@negociacion = {{cotizar.response.body.$.negotiationId}}
+@referencia = {{pagos.response.body.$.events[0].reference}}
+
+
+### Ingreso como proveedor S-001 -> 200 { "token": "..." }
+# @name signinProveedor1
+POST {{baseUrl}}/signin
+Content-Type: application/json
+
+{
+    "username": "{{proveedor1}}"
+}
+
+
+### Cotizar el lote -> 201
+# Mira: result = ok; totals.amount = 12500.50
+# @name cotizar
+POST {{baseUrl}}/quote_invoices
+Authorization: Bearer {{tokenProveedor1}}
+Idempotency-Key: {{$guid}}
+Content-Type: application/json
+
+{
+    "invoices": ["INV-001", "INV-002"]
+}
+
+
+### Acción: confirmar con tesorería OK -> 202
+# Mira: status = CONFIRMED; reservedAmount = 12500.50
+POST {{baseUrl}}/confirm_quote
+Authorization: Bearer {{tokenProveedor1}}
+Idempotency-Key: {{$guid}}
+X-TREASURER-MODE: OK
+Content-Type: application/json
+
+{
+    "negotiationId": {{negociacion}}
+}
+
+
+### Verificar la negociación -> 200
+# Espera 5 s antes de enviarla, o repítela hasta ver DISBURSED: el desembolso es asíncrono.
+# Mira: status = DISBURSED
+# Línea de tiempo (events, de abajo arriba): QUOTED, CONFIRMED, DISBURSING, PAYMENT_ATTEMPTED, DISBURSED
+GET {{baseUrl}}/negotiations/{{negociacion}}
+Authorization: Bearer {{tokenProveedor1}}
+
+
+### Verificar el cupo: todo pasó de reservado a utilizado -> 200
+# Mira: reserved = 0.00; used = 12500.50; available = 37499.50
+GET {{baseUrl}}/available_quota
+Authorization: Bearer {{tokenProveedor1}}
+
+
+### Obtener la referencia de pago -> 200
+# El backend no expone la referencia; se toma del registro de actividad de la tesorería.
+# Mira: total = 1; events[0].outcome = PAID
+# @name pagos
+GET {{tesoreriaUrl}}/payment_events
+
+
+### Verificar el pago: uno solo -> 200
+# Mira: status = PAID; executions = 1
+GET {{tesoreriaUrl}}/pay/{{referencia}}

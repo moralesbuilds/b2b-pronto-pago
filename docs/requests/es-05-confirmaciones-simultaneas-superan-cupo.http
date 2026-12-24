@@ -1,0 +1,105 @@
+### ES-05: dos confirmaciones que juntas superan el cupo
+#
+# Escenario: dos proveedores confirman a la vez lotes que juntos superan el cupo.
+# Resultado esperado: solo uno se confirma. El disponible nunca es negativo.
+#
+# Preparación, desde la raíz del repositorio. El primer comando BORRA los datos locales (negocio y tesorería):
+#   docker compose -f backend/compose.yaml down -v --remove-orphans
+#   docker compose -f backend/compose.yaml run -d --build --service-ports -e Business__StartTime=2026-03-02T10:00:00-05:00 backend
+#
+# Formato: extensión REST Client de VS Code (humao.rest-client). Envía las solicitudes en orden, de arriba abajo.
+# Este archivo confirma uno después del otro. Las dos a la vez: es-05-paralelo.ps1, también con datos recién reiniciados.
+# Facturas: INV-012 (30000.00, de S-001) e INV-011 (30000.00, de S-002). El cupo del pagador es 50000.00.
+
+# --- Variables ---
+@baseUrl = http://localhost:5000
+@proveedor1 = proveedor1@demo.test
+@proveedor2 = proveedor2@demo.test
+@tokenProveedor1 = {{signinProveedor1.response.body.$.token}}
+@tokenProveedor2 = {{signinProveedor2.response.body.$.token}}
+@negociacion1 = {{cotizar1.response.body.$.negotiationId}}
+@negociacion2 = {{cotizar2.response.body.$.negotiationId}}
+
+
+### Ingreso como proveedor S-001 -> 200 { "token": "..." }
+# @name signinProveedor1
+POST {{baseUrl}}/signin
+Content-Type: application/json
+
+{
+    "username": "{{proveedor1}}"
+}
+
+
+### Ingreso como proveedor S-002 -> 200 { "token": "..." }
+# @name signinProveedor2
+POST {{baseUrl}}/signin
+Content-Type: application/json
+
+{
+    "username": "{{proveedor2}}"
+}
+
+
+### Cotizar como S-001 -> 201
+# Mira: result = ok
+# @name cotizar1
+POST {{baseUrl}}/quote_invoices
+Authorization: Bearer {{tokenProveedor1}}
+Idempotency-Key: {{$guid}}
+Content-Type: application/json
+
+{
+    "invoices": ["INV-012"]
+}
+
+
+### Cotizar como S-002 -> 201
+# Mira: result = ok
+# @name cotizar2
+POST {{baseUrl}}/quote_invoices
+Authorization: Bearer {{tokenProveedor2}}
+Idempotency-Key: {{$guid}}
+Content-Type: application/json
+
+{
+    "invoices": ["INV-011"]
+}
+
+
+### Acción: confirmar como S-001 -> 202
+# Mira: status = CONFIRMED; reservedAmount = 30000.00
+POST {{baseUrl}}/confirm_quote
+Authorization: Bearer {{tokenProveedor1}}
+Idempotency-Key: {{$guid}}
+Content-Type: application/json
+
+{
+    "negotiationId": {{negociacion1}}
+}
+
+
+### Acción: confirmar como S-002 -> 422
+# Mira: code = InsufficientQuota
+POST {{baseUrl}}/confirm_quote
+Authorization: Bearer {{tokenProveedor2}}
+Idempotency-Key: {{$guid}}
+Content-Type: application/json
+
+{
+    "negotiationId": {{negociacion2}}
+}
+
+
+### Verificar que la negociación de S-002 no cambió -> 200
+# Mira: status = QUOTED
+# Línea de tiempo (events, de abajo arriba): QUOTED
+GET {{baseUrl}}/negotiations/{{negociacion2}}
+Authorization: Bearer {{tokenProveedor2}}
+
+
+### Verificar el cupo: solo cuenta la de S-001 -> 200
+# Los 30000.00 están en reserved o en used, según si el desembolso ya terminó.
+# Mira: available = 20000.00
+GET {{baseUrl}}/available_quota
+Authorization: Bearer {{tokenProveedor1}}

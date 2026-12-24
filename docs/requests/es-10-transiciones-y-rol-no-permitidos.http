@@ -1,0 +1,115 @@
+### ES-10: transiciones y rol no permitidos
+#
+# Escenario: cancelar una DISBURSED. Reintentar una que no falló. Un proveedor usa una ruta de operador.
+# Resultado esperado: rechazo sin cambios, con un error distinto para cada caso.
+#
+# Preparación, desde la raíz del repositorio. El primer comando BORRA los datos locales (negocio y tesorería):
+#   docker compose -f backend/compose.yaml down -v --remove-orphans
+#   docker compose -f backend/compose.yaml run -d --build --service-ports -e Business__StartTime=2026-03-02T10:00:00-05:00 backend
+#
+# Formato: extensión REST Client de VS Code (humao.rest-client). Envía las solicitudes en orden, de arriba abajo.
+# Diferencia conocida: cancelar y reintentar responden el mismo code (InvalidTransition); entre ellos solo cambia message.
+# Factura: INV-001 (10000.00), de S-001. La misma negociación DISBURSED sirve para los tres casos.
+
+# --- Variables ---
+@baseUrl = http://localhost:5000
+@tesoreriaUrl = http://localhost:5001
+@proveedor1 = proveedor1@demo.test
+@operador = operador@demo.test
+@tokenProveedor1 = {{signinProveedor1.response.body.$.token}}
+@tokenOperador = {{signinOperador.response.body.$.token}}
+@negociacion = {{cotizar.response.body.$.negotiationId}}
+
+
+### Ingreso como proveedor S-001 -> 200 { "token": "..." }
+# @name signinProveedor1
+POST {{baseUrl}}/signin
+Content-Type: application/json
+
+{
+    "username": "{{proveedor1}}"
+}
+
+
+### Ingreso como operador -> 200 { "token": "..." }
+# @name signinOperador
+POST {{baseUrl}}/signin
+Content-Type: application/json
+
+{
+    "username": "{{operador}}"
+}
+
+
+### Cotizar -> 201
+# Mira: result = ok
+# @name cotizar
+POST {{baseUrl}}/quote_invoices
+Authorization: Bearer {{tokenProveedor1}}
+Idempotency-Key: {{$guid}}
+Content-Type: application/json
+
+{
+    "invoices": ["INV-001"]
+}
+
+
+### Confirmar con tesorería OK -> 202
+# Mira: status = CONFIRMED
+POST {{baseUrl}}/confirm_quote
+Authorization: Bearer {{tokenProveedor1}}
+Idempotency-Key: {{$guid}}
+X-TREASURER-MODE: OK
+Content-Type: application/json
+
+{
+    "negotiationId": {{negociacion}}
+}
+
+
+### Comprobar que está en DISBURSED -> 200
+# Espera 5 s antes de enviarla, o repítela hasta ver DISBURSED.
+# Mira: status = DISBURSED
+GET {{baseUrl}}/negotiations/{{negociacion}}
+Authorization: Bearer {{tokenProveedor1}}
+
+
+### Acción: el proveedor cancela la DISBURSED -> 409
+# Mira: code = InvalidTransition
+# message dice que no se puede cancelar y que solo se puede desde CONFIRMED.
+POST {{baseUrl}}/negotiations/{{negociacion}}/cancel
+Authorization: Bearer {{tokenProveedor1}}
+Idempotency-Key: {{$guid}}
+
+
+### Acción: el operador reintenta una que no falló -> 409
+# Mira: code = InvalidTransition
+# message dice que no se puede reintentar y que solo se puede desde DISBURSEMENT_FAILED.
+POST {{baseUrl}}/negotiations/{{negociacion}}/retry
+Authorization: Bearer {{tokenOperador}}
+Idempotency-Key: {{$guid}}
+
+
+### Acción: el proveedor usa la ruta de operador -> 403
+# Mira: code = UnauthorizedUser
+POST {{baseUrl}}/negotiations/{{negociacion}}/retry
+Authorization: Bearer {{tokenProveedor1}}
+Idempotency-Key: {{$guid}}
+
+
+### Verificar que la negociación no cambió -> 200
+# Mira: status = DISBURSED
+# Línea de tiempo (events, de abajo arriba): QUOTED, CONFIRMED, DISBURSING, PAYMENT_ATTEMPTED, DISBURSED
+GET {{baseUrl}}/negotiations/{{negociacion}}
+Authorization: Bearer {{tokenProveedor1}}
+
+
+### Verificar que el cupo no cambió -> 200
+# Mira: reserved = 0.00; used = 10000.00
+GET {{baseUrl}}/available_quota
+Authorization: Bearer {{tokenProveedor1}}
+
+
+### Verificar que no hubo otro pago -> 200
+# Mira: total = 1; events[0].outcome = PAID
+GET {{tesoreriaUrl}}/payment_events

@@ -74,7 +74,7 @@ flowchart LR
 ### Servicios elegidos
 | Necesidad | Servicio | Por qué | Alternativa descartada y motivo |
 |---|---|---|---|
-| Cómputo | [ ] | [ ] | [ ] |
+| Cómputo | Elastic Container Service | Permite correr servicios de API en contenedores de manera rapida en especial con CI/CD y con poca configuracion manual | EC2: requiere instalacion y manejo manual de servidores |
 | Datos | [ ] | [ ] | [ ] |
 | Mensajería | [ ] | [ ] | [ ] |
 | Secretos | [ ] | [ ] | [ ] |

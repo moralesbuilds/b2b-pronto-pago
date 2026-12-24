@@ -833,9 +833,11 @@ no encontró ninguna, explique cómo comprobó que no las había.]
 - **Que no pegue en la herramienta**: Se evito el uso de datos reales dentro de los prompts, claves, contraseñas o secretos y evitar referenciar archivos con informacion sensible como los archivos .end, somo me base estrictamente en descripciones detalladas de los requerimientos.
 - **Controles:**
     - Definir reglas para bloquear la lectura de parte de los agentes de los siguientes archivos: **.env**
-    - Definir reglas para bloquear comandos para instalar dependencias: **dotnet add package**
+    - Definir reglas para bloquear comandos para instalar dependencias: **dotnet add package**, **npm install**
     - Definir reglas para bloquear la edicion de los siguientes tipos de archivos: **.csproj**
     - Definir el **sandbox de Claude Code** para proteger el sistema de archivos del SO y aislar los comandos Bash de la red para proteger el proyecto y la maquina de daños accidentales o inyecciones de prompts.
 
 ## Reflexión
-- [ventajas y límites que encontró, con ejemplos concretos de este trabajo.]
+- Los modelos de IA estan avanzando a velocidades agigantadas y eso permite que pueda elaborar prompts mas concretos sin tener que repetir hechos obvios, tambien se observa en el hecho de que se observaron menos errores y halucinaciones pero nunca fue del 100%, por lo que la revision manual siempre es importante. 
+- Durante esta evaluacion he tenido mejores resultados si le puedo proveer a los agentes de una estructura establecida en especial basandose en el desarrollo basado en pruebas el cual complementa muy bien con el desarrollo agentico, definir de antemano las expectativas de las interacciones, organizar boilerplate minimo e instalacion de dependencias con lo cual tambien busco reducir el riesgo de acumular deuda cognitiva el cual es muy prevalente con el desarrollo con agents y con el cual he experimentado previamente y puede ser desastroso a medida que los proyectos crecen.
+

@@ -1,0 +1,68 @@
+### ES-12: confirmar una cotización vencida
+#
+# Escenario: confirmar una cotización vencida.
+# Resultado esperado: error de vigencia. Sin efectos.
+#
+# Preparación, desde la raíz del repositorio. El primer comando BORRA los datos locales (negocio y tesorería):
+#   docker compose -f backend/compose.yaml down -v --remove-orphans
+#   docker compose -f backend/compose.yaml run -d --build --service-ports -e Business__StartTime=2026-03-02T23:58:00-05:00 backend
+#
+# Formato: extensión REST Client de VS Code (humao.rest-client). Envía las solicitudes en orden, de arriba abajo.
+# El reloj del negocio arranca a las 23:58: la cotización vence al cambiar el día hábil, a medianoche, y no hay que esperar 15 minutos.
+# Cotiza antes de que pasen 2 minutos desde el inicio; si no, vuelve a la preparación.
+# Factura: INV-001 (10000.00), de S-001.
+
+# --- Variables ---
+@baseUrl = http://localhost:5000
+@proveedor1 = proveedor1@demo.test
+@tokenProveedor1 = {{signinProveedor1.response.body.$.token}}
+@negociacion = {{cotizar.response.body.$.negotiationId}}
+
+
+### Ingreso como proveedor S-001 -> 200 { "token": "..." }
+# @name signinProveedor1
+POST {{baseUrl}}/signin
+Content-Type: application/json
+
+{
+    "username": "{{proveedor1}}"
+}
+
+
+### Cotizar -> 201
+# Mira: result = ok; expiresAt = 2026-03-03T00:00:00-05:00
+# @name cotizar
+POST {{baseUrl}}/quote_invoices
+Authorization: Bearer {{tokenProveedor1}}
+Idempotency-Key: {{$guid}}
+Content-Type: application/json
+
+{
+    "invoices": ["INV-001"]
+}
+
+
+### Acción: confirmar después del vencimiento -> 409
+# Espera 120 s antes de enviarla, para pasar la medianoche del reloj del negocio.
+# Mira: code = QuoteExpired
+POST {{baseUrl}}/confirm_quote
+Authorization: Bearer {{tokenProveedor1}}
+Idempotency-Key: {{$guid}}
+Content-Type: application/json
+
+{
+    "negotiationId": {{negociacion}}
+}
+
+
+### Verificar la negociación: vencida y sin confirmar -> 200
+# Mira: status = EXPIRED
+# Línea de tiempo (events, de abajo arriba): QUOTED
+GET {{baseUrl}}/negotiations/{{negociacion}}
+Authorization: Bearer {{tokenProveedor1}}
+
+
+### Verificar el cupo: intacto -> 200
+# Mira: reserved = 0.00; used = 0.00; available = 50000.00
+GET {{baseUrl}}/available_quota
+Authorization: Bearer {{tokenProveedor1}}

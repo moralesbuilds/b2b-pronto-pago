@@ -1,0 +1,55 @@
+### ES-02: lote con facturas no elegibles
+#
+# Escenario: lote con una factura de plazo menor a 10 días, una de otro proveedor y una bloqueada.
+# Resultado esperado: rechazo total con un motivo por factura. Nada se reserva.
+#
+# Preparación, desde la raíz del repositorio. El primer comando BORRA los datos locales (negocio y tesorería):
+#   docker compose -f backend/compose.yaml down -v --remove-orphans
+#   docker compose -f backend/compose.yaml run -d --build --service-ports -e Business__StartTime=2026-03-02T10:00:00-05:00 backend
+#
+# Formato: extensión REST Client de VS Code (humao.rest-client). Envía las solicitudes en orden, de arriba abajo.
+# Facturas: INV-005 (plazo de 4 días), INV-010 (es de S-002) e INV-013 (BLOCKED), pedidas por S-001.
+
+# --- Variables ---
+@baseUrl = http://localhost:5000
+@proveedor1 = proveedor1@demo.test
+@tokenProveedor1 = {{signinProveedor1.response.body.$.token}}
+
+
+### Ingreso como proveedor S-001 -> 200 { "token": "..." }
+# @name signinProveedor1
+POST {{baseUrl}}/signin
+Content-Type: application/json
+
+{
+    "username": "{{proveedor1}}"
+}
+
+
+### Acción: cotizar el lote -> 422
+# La factura de otro proveedor se informa como inexistente, para no revelar que existe.
+# Mira: result = failed
+# Mira: invoices[0].errors[0].code = TERM_TOO_SHORT
+# Mira: invoices[1].errors[0].code = INVOICE_NOT_FOUND
+# Mira: invoices[2].errors[0].code = NOT_AVAILABLE
+# @name cotizar
+POST {{baseUrl}}/quote_invoices
+Authorization: Bearer {{tokenProveedor1}}
+Idempotency-Key: {{$guid}}
+Content-Type: application/json
+
+{
+    "invoices": ["INV-005", "INV-010", "INV-013"]
+}
+
+
+### Verificar que no se creó ninguna negociación -> 200
+# Mira: totalItems = 0
+GET {{baseUrl}}/negotiations
+Authorization: Bearer {{tokenProveedor1}}
+
+
+### Verificar el cupo: intacto -> 200
+# Mira: reserved = 0.00; used = 0.00; available = 50000.00
+GET {{baseUrl}}/available_quota
+Authorization: Bearer {{tokenProveedor1}}

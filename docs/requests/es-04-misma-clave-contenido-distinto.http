@@ -1,0 +1,93 @@
+### ES-04: misma clave con contenido distinto
+#
+# Escenario: misma clave con contenido distinto.
+# Resultado esperado: error. Sin efectos.
+#
+# Preparación, desde la raíz del repositorio. El primer comando BORRA los datos locales (negocio y tesorería):
+#   docker compose -f backend/compose.yaml down -v --remove-orphans
+#   docker compose -f backend/compose.yaml run -d --build --service-ports -e Business__StartTime=2026-03-02T10:00:00-05:00 backend
+#
+# Formato: extensión REST Client de VS Code (humao.rest-client). Envía las solicitudes en orden, de arriba abajo.
+# Facturas: INV-001 (10000.00) e INV-002 (2500.50), de S-001. Hacen falta dos porque una cotización vigente retiene su factura.
+
+# --- Variables ---
+@baseUrl = http://localhost:5000
+@proveedor1 = proveedor1@demo.test
+@tokenProveedor1 = {{signinProveedor1.response.body.$.token}}
+@negociacion1 = {{cotizar1.response.body.$.negotiationId}}
+@negociacion2 = {{cotizar2.response.body.$.negotiationId}}
+@claveConfirmacion = 0e3f6b1a-7c52-4d8e-9a41-5b2c8d7e3f04
+
+
+### Ingreso como proveedor S-001 -> 200 { "token": "..." }
+# @name signinProveedor1
+POST {{baseUrl}}/signin
+Content-Type: application/json
+
+{
+    "username": "{{proveedor1}}"
+}
+
+
+### Primera cotización -> 201
+# Mira: result = ok
+# @name cotizar1
+POST {{baseUrl}}/quote_invoices
+Authorization: Bearer {{tokenProveedor1}}
+Idempotency-Key: {{$guid}}
+Content-Type: application/json
+
+{
+    "invoices": ["INV-001"]
+}
+
+
+### Segunda cotización -> 201
+# Mira: result = ok
+# @name cotizar2
+POST {{baseUrl}}/quote_invoices
+Authorization: Bearer {{tokenProveedor1}}
+Idempotency-Key: {{$guid}}
+Content-Type: application/json
+
+{
+    "invoices": ["INV-002"]
+}
+
+
+### Confirmar la primera cotización -> 202
+# Mira: status = CONFIRMED; reservedAmount = 10000.00
+POST {{baseUrl}}/confirm_quote
+Authorization: Bearer {{tokenProveedor1}}
+Idempotency-Key: {{claveConfirmacion}}
+Content-Type: application/json
+
+{
+    "negotiationId": {{negociacion1}}
+}
+
+
+### Acción: confirmar la segunda con la clave de la primera -> 422
+# Mira: code = IdempotencyKeyReused
+POST {{baseUrl}}/confirm_quote
+Authorization: Bearer {{tokenProveedor1}}
+Idempotency-Key: {{claveConfirmacion}}
+Content-Type: application/json
+
+{
+    "negotiationId": {{negociacion2}}
+}
+
+
+### Verificar que la segunda negociación no cambió -> 200
+# Mira: status = QUOTED
+# Línea de tiempo (events, de abajo arriba): QUOTED
+GET {{baseUrl}}/negotiations/{{negociacion2}}
+Authorization: Bearer {{tokenProveedor1}}
+
+
+### Verificar el cupo: solo cuenta la primera -> 200
+# Los 10000.00 están en reserved o en used, según si el desembolso ya terminó.
+# Mira: available = 40000.00
+GET {{baseUrl}}/available_quota
+Authorization: Bearer {{tokenProveedor1}}
