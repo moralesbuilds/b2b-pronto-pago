@@ -237,6 +237,59 @@ namespace ProntoPago.Backend.Data.Migrations
                     b.ToTable("NegotiationInvoices", (string)null);
                 });
 
+            modelBuilder.Entity("ProntoPago.Backend.Entities.OutboxMessage", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("Attempts")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
+                    b.Property<string>("CorrelationId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamptz")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<string>("LastError")
+                        .HasColumnType("text");
+
+                    b.Property<string>("LockedUntil")
+                        .HasColumnType("text");
+
+                    b.Property<string>("MessageType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("NegotiationId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset>("NextAttemptAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamptz")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<DateTimeOffset?>("ProcessedAt")
+                        .HasColumnType("timestamptz");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NegotiationId");
+
+                    b.ToTable("OutboxMessages", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_OutboxMessages_MessageType", "\"MessageType\" IN ('DISBURSE_NEGOTIATION')");
+                        });
+                });
+
             modelBuilder.Entity("ProntoPago.Backend.Entities.Payer", b =>
                 {
                     b.Property<long>("Id")
@@ -271,6 +324,56 @@ namespace ProntoPago.Backend.Data.Migrations
                             t.HasCheckConstraint("CK_Payers_ReservedQuota", "\"ReservedQuota\" >= 0");
 
                             t.HasCheckConstraint("CK_Payers_UsedQuota", "\"UsedQuota\" >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("ProntoPago.Backend.Entities.QuotaMovement", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Actor")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric(18, 2)");
+
+                    b.Property<string>("CorrelationId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("MovementType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("NegotiationId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamptz")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<string>("Payer")
+                        .IsRequired()
+                        .HasMaxLength(5)
+                        .HasColumnType("character varying(5)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NegotiationId");
+
+                    b.HasIndex("Payer");
+
+                    b.ToTable("QuotaMovements", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_QuotaMovements_Amount_Positive", "\"Amount\" > 0");
+
+                            t.HasCheckConstraint("CK_QuotaMovements_MovementType", "\"MovementType\" IN ('RESERVE', 'RELEASE', 'CONSUME')");
                         });
                 });
 
@@ -372,6 +475,31 @@ namespace ProntoPago.Backend.Data.Migrations
                     b.Navigation("Invoice");
 
                     b.Navigation("Negotiation");
+                });
+
+            modelBuilder.Entity("ProntoPago.Backend.Entities.OutboxMessage", b =>
+                {
+                    b.HasOne("ProntoPago.Backend.Entities.Negotiation", null)
+                        .WithMany()
+                        .HasForeignKey("NegotiationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("ProntoPago.Backend.Entities.QuotaMovement", b =>
+                {
+                    b.HasOne("ProntoPago.Backend.Entities.Negotiation", null)
+                        .WithMany()
+                        .HasForeignKey("NegotiationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ProntoPago.Backend.Entities.Payer", null)
+                        .WithMany()
+                        .HasForeignKey("Payer")
+                        .HasPrincipalKey("Code")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("ProntoPago.Backend.Entities.Negotiation", b =>

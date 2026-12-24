@@ -31,6 +31,9 @@ public static class Endpoints
         // RF-02: cotizar un lote de facturas. Es una escritura: exige Idempotency-Key (RN-18).
         app.MapPost("/quote_invoices", QuoteInvoicesAsync).WithName("QuoteInvoices").RequireAuthorization();
 
+        // RF-03: confirmar una cotizacion. Reserva cupo y facturas y programa el desembolso sin esperarlo (RN-11).
+        app.MapPost("/confirm_quote", ConfirmQuoteAsync).WithName("ConfirmQuote").RequireAuthorization();
+
         // RF-05: negociaciones (las del proveedor autenticado o, para un operador, las de todos), paginadas.
         app.MapGet("/negotiations", ListNegotiationsAsync).WithName("ListNegotiations").RequireAuthorization();
 
@@ -166,12 +169,61 @@ public static class Endpoints
                 $"El lote debe tener de 1 a {QuoteService.MaxInvoicesPerBatch} facturas"));
 
         var codes = body.Invoices.Select(code => code!.Trim()).ToList();
-        // RN-20: la traza W3C de la solicitud (respeta la cabecera traceparent) une el evento con los logs.
-        var correlationId = Activity.Current?.TraceId.ToHexString() ?? request.HttpContext.TraceIdentifier;
+        var correlationId = CorrelationIdOf(request);
 
         return await idempotency.ExecuteAsync(request, supplierId,
             token => quotes.QuoteAsync(supplierId, codes, correlationId, token), ct);
     }
+
+    /// <summary>
+    /// RF-03: confirma una cotizacion del proveedor autenticado. Responde sin esperar el desembolso.
+    /// <list type="bullet">
+    /// <item>202 "ok": negociacion CONFIRMED, cupo y facturas reservados y desembolso programado en el outbox.</item>
+    /// <item>422 "failed": alguna factura ya no es valida; se explica cada una y no se reserva nada (RN-09, RN-11).</item>
+    /// <item>422 "InsufficientQuota": el cupo disponible del pagador no alcanza (RN-12).</item>
+    /// <item>409 "InvalidTransition": la negociacion no esta en QUOTED (RN-13). 409 "QuoteExpired": vencio (RN-10).</item>
+    /// <item>404 "NegotiationNotFound": no existe o es de otro proveedor (misma respuesta en ambos casos).</item>
+    /// <item>400 "InvalidRequest": cuerpo invalido. 400 / 422 de <see cref="IdempotencyService"/>: falta la
+    /// Idempotency-Key o se reuso con otra ruta u otra negociacion.</item>
+    /// <item>403 "UnauthorizedUser": quien confirma no es un proveedor. Sin token valido el middleware responde 401.</item>
+    /// </list>
+    /// </summary>
+    private static async Task<IResult> ConfirmQuoteAsync(
+        HttpRequest request, ClaimsPrincipal principal, AppDbContext db, IdempotencyService idempotency,
+        ConfirmQuoteService confirmations, CancellationToken ct)
+    {
+        var (supplierId, forbidden) = await ResolveSupplierAsync(principal, db, ct);
+        if (forbidden is not null)
+            return forbidden;
+
+        ConfirmQuoteRequest? body;
+        try
+        {
+            body = await request.ReadFromJsonAsync<ConfirmQuoteRequest>(ct);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            body = null;
+        }
+
+        if (body?.NegotiationId is not > 0)
+            return Results.BadRequest(new ErrorResponse("InvalidRequest",
+                "El cuerpo debe ser { \"negotiationId\": <id de la cotizacion> } con un entero mayor que 0"));
+
+        var negotiationId = body.NegotiationId.Value;
+        var correlationId = CorrelationIdOf(request);
+
+        // RN-18: la misma clave con otra negociacion es otro contenido: se rechaza en lugar de repetir la respuesta.
+        return await idempotency.ExecuteAsync(request, supplierId,
+            token => confirmations.ConfirmAsync(supplierId, negotiationId, correlationId, token), ct,
+            requestContent: $"negotiationId={negotiationId}");
+    }
+
+    /// <summary>
+    /// RN-20: la traza W3C de la solicitud (respeta la cabecera traceparent) une los eventos con los logs.
+    /// </summary>
+    private static string CorrelationIdOf(HttpRequest request) =>
+        Activity.Current?.TraceId.ToHexString() ?? request.HttpContext.TraceIdentifier;
 
     /// <summary>
     /// RF-05: negociaciones de la más reciente a la más antigua por orden de creación (Id descendente). No se ordena

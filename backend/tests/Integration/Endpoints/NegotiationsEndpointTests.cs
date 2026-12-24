@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,7 +14,6 @@ public class NegotiationsEndpointTests(ProntoPagoWebApplicationFactory factory) 
 {
     private const string Path = "/negotiations";
 
-    private record TokenResponse(string Token);
     private record ErrorResponse(string Code, string Message);
     private record Item(long Id, string Supplier, string Status, DateOnly ValueDate, decimal TotalAmount, decimal TotalDiscount,
         decimal TotalCommission, decimal TotalNet, DateTimeOffset QuotedAt, DateTimeOffset ExpiresAt);
@@ -229,13 +227,5 @@ public class NegotiationsEndpointTests(ProntoPagoWebApplicationFactory factory) 
         var list = await response.Content.ReadFromJsonAsync<ListResponse>();
         Assert.NotNull(list);
         return list;
-    }
-
-    private async Task SignInAsync(string username)
-    {
-        var response = await Client.PostAsJsonAsync("/signin", new { username });
-        response.EnsureSuccessStatusCode();
-        var token = await response.Content.ReadFromJsonAsync<TokenResponse>();
-        Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token!.Token);
     }
 }

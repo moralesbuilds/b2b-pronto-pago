@@ -42,6 +42,7 @@ builder.Services.AddScoped(sp => new BusinessCalendar(sp.GetRequiredService<IOpt
 // RN-18: toda escritura pasa por el servicio de idempotencia (cabecera Idempotency-Key).
 builder.Services.AddScoped<IdempotencyService>();
 builder.Services.AddScoped<QuoteService>();
+builder.Services.AddScoped<ConfirmQuoteService>();
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
 builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)

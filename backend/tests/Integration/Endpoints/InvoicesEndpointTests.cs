@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -14,7 +13,6 @@ namespace ProntoPago.Backend.Tests.Integration.Endpoints;
 /// </summary>
 public class InvoicesEndpointTests(ProntoPagoWebApplicationFactory factory) : BaseIntegrationTests(factory)
 {
-    private record TokenResponse(string Token);
     private record ErrorResponse(string Code, string Message);
     private record Reason(string Code, string Message);
     private record Item(long Id, string Invoice, decimal Amount, DateOnly DueDate, string Status, int TermDays,
@@ -160,14 +158,6 @@ public class InvoicesEndpointTests(ProntoPagoWebApplicationFactory factory) : Ba
         Assert.NotNull(result);
         Assert.Equal("UnauthorizedUser", result.Code);
         Assert.Equal("No puede acceder a esta funcionalidad como Operador", result.Message);
-    }
-
-    private async Task SignInAsync(string username)
-    {
-        var response = await Client.PostAsJsonAsync("/signin", new { username });
-        response.EnsureSuccessStatusCode();
-        var token = await response.Content.ReadFromJsonAsync<TokenResponse>();
-        Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token!.Token);
     }
 
     private static void AddNegotiation(AppDbContext db, long supplierId, Invoice invoice, NegotiationStatus status,

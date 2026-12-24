@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,7 +12,6 @@ namespace ProntoPago.Backend.Tests.Integration.Endpoints;
 /// </summary>
 public class NegotiationDetailEndpointTests(ProntoPagoWebApplicationFactory factory) : BaseIntegrationTests(factory)
 {
-    private record TokenResponse(string Token);
     private record ErrorResponse(string Code, string Message);
     private record InvoiceDetail(string Invoice, decimal Amount, DateOnly DueDate, int TermDays, decimal AnnualRate,
         decimal Discount, decimal Commission, decimal Net);
@@ -219,13 +217,5 @@ public class NegotiationDetailEndpointTests(ProntoPagoWebApplicationFactory fact
         var detail = await response.Content.ReadFromJsonAsync<Detail>();
         Assert.NotNull(detail);
         return detail;
-    }
-
-    private async Task SignInAsync(string username)
-    {
-        var response = await Client.PostAsJsonAsync("/signin", new { username });
-        response.EnsureSuccessStatusCode();
-        var token = await response.Content.ReadFromJsonAsync<TokenResponse>();
-        Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token!.Token);
     }
 }

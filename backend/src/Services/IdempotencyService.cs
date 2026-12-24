@@ -49,13 +49,18 @@ public class IdempotencyService(AppDbContext db)
     /// <param name="request">Solicitud HTTP: de ella se toman la cabecera, el metodo y la ruta.</param>
     /// <param name="userId">Usuario autenticado (Users.Id). La clave es unica por usuario.</param>
     /// <param name="operation">Escritura concreta. Debe usar el mismo <see cref="AppDbContext"/> (scoped) para quedar dentro de la transaccion.</param>
+    /// <param name="requestContent">Contenido que identifica la solicitud ademas del metodo y la ruta (p. ej. "negotiationId=5").
+    /// Con la misma clave y otro contenido se responde 422 <c>IdempotencyKeyReused</c>. Nulo: solo se comparan metodo y ruta.</param>
     public async Task<IResult> ExecuteAsync(
-        HttpRequest request, long userId, Func<CancellationToken, Task<IdempotentResult>> operation, CancellationToken ct)
+        HttpRequest request, long userId, Func<CancellationToken, Task<IdempotentResult>> operation, CancellationToken ct,
+        string? requestContent = null)
     {
         if (!TryReadKey(request, out var key, out var invalidKey))
             return invalidKey;
 
-        var requestPath = $"{request.Method} {request.Path}";
+        var requestPath = requestContent is null
+            ? $"{request.Method} {request.Path}"
+            : $"{request.Method} {request.Path} {requestContent}";
 
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
 

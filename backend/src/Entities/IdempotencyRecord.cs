@@ -11,7 +11,9 @@ public class IdempotencyRecord
     public long UserId { get; set; }
 
     /// <summary>
-    /// Metodo y ruta de la solicitud original (p. ej. "POST /negotiations"). Distingue una repeticion de un reuso indebido de la clave.
+    /// Metodo y ruta de la solicitud original (p. ej. "POST /quote_invoices"), seguidos del contenido que la identifica
+    /// cuando la operacion lo indica (p. ej. "POST /confirm_quote negotiationId=5"). Distingue una repeticion de un reuso
+    /// indebido de la clave.
     /// </summary>
     public required string RequestPath { get; set; }
 

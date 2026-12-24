@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,7 +15,6 @@ public class QuoteInvoicesEndpointTests(ProntoPagoWebApplicationFactory factory)
 {
     private const string Path = "/quote_invoices";
 
-    private record TokenResponse(string Token);
     private record ErrorResponse(string Code, string Message);
     private record Reason(string Code, string Message);
     private record Totals(decimal Amount, decimal Discount, decimal Commission, decimal Net);
@@ -276,7 +274,7 @@ public class QuoteInvoicesEndpointTests(ProntoPagoWebApplicationFactory factory)
     {
         await SignInAsync("proveedor1@demo.test");
 
-        var response = await PostAsync(Guid.NewGuid(), Enumerable.Range(1, count).Select(i => $"X-{i:000}").ToArray());
+        var response = await PostAsync(Guid.NewGuid(), [.. Enumerable.Range(1, count).Select(i => $"X-{i:000}")]);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal("InvalidBatchSize", (await response.Content.ReadFromJsonAsync<ErrorResponse>())!.Code);
@@ -318,14 +316,6 @@ public class QuoteInvoicesEndpointTests(ProntoPagoWebApplicationFactory factory)
         using var request = new HttpRequestMessage(HttpMethod.Post, Path) { Content = JsonContent.Create(new { invoices }) };
         request.Headers.Add("Idempotency-Key", key.ToString());
         return await Client.SendAsync(request);
-    }
-
-    private async Task SignInAsync(string username)
-    {
-        var response = await Client.PostAsJsonAsync("/signin", new { username });
-        response.EnsureSuccessStatusCode();
-        var token = await response.Content.ReadFromJsonAsync<TokenResponse>();
-        Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token!.Token);
     }
 
     private async Task AssertNoNegotiationsAsync()

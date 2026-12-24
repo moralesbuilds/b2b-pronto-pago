@@ -524,7 +524,60 @@ La columna derecha contiene una linea de tiempo con los eventos de la negociacio
 **Decisión:** Se acepto la mayoria de cambios despues de leer con mas detenimiento el codigo y de hacer ajustes manualmente, y se esta dejando probar la aplicacion con mas tiempo para evitar que estos errores se siguan colando facilmente. \
 **Verificación:** Prueba manual de la UI, revision del codigo, monitorear el comportamiento a lo largo del tiempo y ejecucion de pruebas automaticas. \
 
-### 14. [Titulo corto] · [Fecha y hora en orden cronologico]
+### 14. Confirmar una cotizacion · 2026-12-24 02:10 AM
+**Herramienta:** Claude Code Opus 5.6 \
+**Prompt:**
+```text
+Implementar nuevo endpoint POST /confirm_quote que manda una order de confirmacion de cuotas
+
+Requerimietos:
+- RF-03: Confirmar una cotización. Responde sin esperar el desembolso.
+
+Reglas de negocio:
+- RN-08: Una factura es elegible si está AVAILABLE, es del proveedor, su plazo está entre
+  10 y 120 días, vale 100,00 o más y no está en una negociación activa.
+- RN-09 (parte): Es todo o nada: si una falla, se rechaza todo y se explica el motivo de
+  cada factura.
+- RN-10: La cotización vence a los 15 minutos o al cambiar el día hábil.
+- RN-11: Confirmar revalida todo y, en una sola operación atómica, reserva el cupo y las
+  facturas. Usa los valores de la cotización.
+- RN-12: El cupo reservado es la suma del valor de las facturas (no del neto).
+  Disponible = límite − reservado − utilizado, y nunca es negativo, ni con muchas
+  confirmaciones simultáneas.
+- RN-13 (parte): QUOTED → CONFIRMED la hace el proveedor. Las transiciones no permitidas
+  se rechazan sin cambiar nada.
+- RN-14 (parte): En CONFIRMED el cupo y las facturas quedan reservados.
+- RN-18: Toda escritura exige Idempotency-Key. Misma clave y mismo contenido: misma
+  respuesta, sin efectos nuevos, también en paralelo. Misma clave y otro contenido: error.
+  Sin clave: error. Vigencia mínima: 24 horas.
+- RN-19: JWT obligatorio. Un proveedor solo ve lo suyo. El backend decide la autorización.
+- RN-20: Cada cambio de estado y cada movimiento de cupo deja un registro que no se edita
+  ni se borra: quién, cuándo, de qué a qué estado y un identificador de correlación.
+
+Decisiones mias:
+- La ordern es puesta en una cola de mensajes almacenada en base de datos que sera procesada por otro proceso, el endpoint solo se encarga de reservar el cupo.
+- Migracion: Implementar tabla OutboxMessages y atarlo a la entidad OutboxMessage con las siguientes columnas y constraints
+Id: BIGINT PK
+MessageType: TEXT NOT NULL CHECK IN ('DISBURSE_NEGOTIATION')
+NegotiaionId: BIGINT NOT NULL FK REFERENCES Negotiaions.Id
+CorrelationId: TEXT NOT NULL
+Attempts: INT NOT NULL DEFAULT 0
+NextAttemptAt: TIMESTAMPTZ NOT NULL DEFAULT NOW()
+LockedUntil: TEXT NULL
+LastError: TEXT NULL
+CreatedAt: TIMESTAMPTZ NOT NULL DEFAULT NOW()
+ProcessedAt: TIMESTAMPTZ NULL
+- Una sola transaccion en el que se procesa estado, facturas, cupo, historial, movimiento de cupo y mensaje en el outbox.
+- El cupo se reserva con un UPDATE condicional, no usar locks en memoria.
+- Bloquear las facturas ordenadas por Id, para evitar interbloqueos.
+- Una cotizacion ajena y una inexistente devuelven el mismo error 404.
+```
+**Objetivo y contexto:** Se quiere lograr que los proveedores puedan confirmar las cotizaciones que tienen vigentes, la orden es puesta para que otro proceso las tome. Se deja en el contexto el requerimiento, las reglas de negocio, las decisiones mias incluyendo el esquema de la tabla para la cola de mensajes. \
+**Resultado:** El agente implemento el endpoint POST /confirm_quote, genero las entidades para el OutboxMessage, para satisfacer RN-20 el agente agrego una nueva entidad QuotaMovement para mantener una bitacora de los movimientos del cupo del pagador. Agrego las pruebas de integracion que comprueba los casos criticos en especial cuando se procesa solitudes repetidas y en paralelo con base de datos real. \
+**Decisión:** Se acepto el codigo con refactorizaciones manuales menores en el codigo de las pruebas de integracion, el agente ya estaba empezando a repetir mismo codigo con misma funcionalidad (SignInAsync) en diferentes conjuntos de pruebas. \
+**Verificación:** Ejecucion manual del endpoint, Lectura del codigo, Ejecucion de pruebas automatica.
+
+### 15. [Titulo corto] · [Fecha y hora en orden cronologico]
 **Herramienta:** Claude Code Opus 5.6 \
 **Prompt:**
 ```text

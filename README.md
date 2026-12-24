@@ -224,6 +224,51 @@ Además de los códigos de RN-08 (tabla anterior):
 
 Otras respuestas: `400` `InvalidRequest` (cuerpo inválido o con códigos vacíos), `400` `InvalidBatchSize` (0 o más de 50 facturas), `400` `MissingIdempotencyKey` / `InvalidIdempotencyKey`, `401` sin token y `403` `UnauthorizedUser` con un token de operador. Repetir la misma clave devuelve la misma respuesta (también un `422`) con la cabecera `Idempotent-Replayed: true`.
 
+## Confirmar una cotización (RF-03)
+
+`POST /confirm_quote` confirma una cotización `QUOTED` del proveedor autenticado. Revalida todo y, en una sola transacción, pasa la negociación a `CONFIRMED`, marca sus facturas `NEGOTIATED`, reserva el cupo del pagador y deja programado el desembolso. Responde sin esperar el desembolso. Es una escritura: exige la cabecera `Idempotency-Key` (un UUID).
+
+```http
+POST /confirm_quote
+Authorization: Bearer <token de proveedor>
+Idempotency-Key: 9b2d7c1e-5f3a-4e8b-a6d0-1c4f7e2b9a35
+Content-Type: application/json
+
+{ "negotiationId": 1 }
+```
+
+Responde `202` con los valores guardados al cotizar (no se recalculan). `reservedAmount` es el cupo reservado: la suma del valor de las facturas, no del neto (RN-12):
+
+```json
+{
+  "result": "ok",
+  "negotiationId": 1,
+  "invoices": [
+    { "invoice": "INV-002", "amount": 2500.50, "dueDate": "2026-04-01", "termDays": 30, "annualRate": 0.09,
+      "discount": 18.75, "commission": 12.50, "net": 2469.25 }
+  ],
+  "status": "CONFIRMED",
+  "payer": "P-001",
+  "valueDate": "2026-03-02",
+  "totals": { "amount": 2500.50, "discount": 18.75, "commission": 12.50, "net": 2469.25 },
+  "reservedAmount": 2500.50,
+  "confirmedAt": "2026-03-02T10:05:00-05:00"
+}
+```
+
+Si alguna factura ya no es válida responde `422` con `"result": "failed"` y los motivos de cada factura en `errors` (mismos códigos que la cotización); no se reserva nada.
+
+| Código HTTP | `code` | Motivo |
+|---|---|---|
+| `422` | `InsufficientQuota` | El cupo disponible del pagador no alcanza |
+| `409` | `InvalidTransition` | La negociación no está en `QUOTED` (por ejemplo, ya se confirmó) |
+| `409` | `QuoteExpired` | La cotización venció (15 minutos o cambio de día hábil) |
+| `404` | `NegotiationNotFound` | No existe o es de otro proveedor (misma respuesta en ambos casos) |
+| `400` | `InvalidRequest` | El cuerpo no es `{ "negotiationId": <entero mayor que 0> }` |
+| `422` | `IdempotencyKeyReused` | La clave ya se usó en otra ruta o con otra negociación |
+
+Sin token responde `401`; con un token de operador, `403` `UnauthorizedUser`.
+
 ## Lista de negociaciones (RF-05)
 
 `GET /negotiations` lista negociaciones de la más reciente a la más antigua por orden de creación (`id` descendente). No se ordena por `quotedAt` porque va en hora del negocio, y ese reloj vuelve a `Business__StartTime` al reiniciar el backend: una cotización nueva quedaría debajo de otras más viejas. A un proveedor solo le devuelve las suyas: el proveedor se toma del token (RN-19). A un operador le devuelve las de todos los proveedores. Cada elemento trae en `supplier` el nombre del proveedor.
@@ -388,6 +433,12 @@ Lo que el enunciado no define y yo decidi:
 | RF-04 (acceso) | No se define quién puede consultar el detalle ni qué responder con una negociación ajena. | Un operador consulta cualquier negociación; un proveedor solo las que creó. Una negociación ajena y una inexistente responden el mismo 404 `NegotiationNotFound`, para no revelar que existe. |
 | RF-04 (orden de la línea de tiempo) | No se define en qué orden se muestran los eventos. | Del más reciente al más antiguo, por `Id` descendente. |
 | RN-08 (cotizaciones paralelas) | No se define qué pasa si dos cotizaciones piden la misma factura a la vez. | `QuoteService` bloquea las facturas del lote (`SELECT ... FOR UPDATE`) hasta confirmar: la segunda cotización espera y luego falla con `IN_ACTIVE_NEGOTIATION`. |
+| RF-03 (código de éxito) | No se define qué responde la confirmación si el desembolso es asíncrono. | `202 Accepted`: la confirmación ya está hecha, pero el desembolso queda pendiente en el outbox. |
+| RF-03 (identificador) | No se define cómo el cliente indica qué cotización confirma. | Con el `negotiationId` devuelto por `POST /quote_invoices`, en el cuerpo. |
+| RN-11 (cotización vencida o confirmada) | No se definen los códigos de error al confirmar. | Ya confirmada (u otro estado que no sea `QUOTED`): 409 `InvalidTransition`. Vencida: 409 `QuoteExpired`; además del `expiresAt` guardado, se rechaza si la fecha valor de hoy ya no es la de la cotización. Cupo insuficiente: 422 `InsufficientQuota`. |
+| RN-14 (facturas reservadas) | No se define cómo queda una factura reservada. | Pasa a `NEGOTIATED` al confirmar, además de quedar retenida por la negociación activa. Una cancelación futura deberá devolverla a `AVAILABLE`. |
+| RN-18 (contenido en la confirmación) | "Mismo contenido" no está definido. | En `POST /confirm_quote` se compara el `negotiationId` además del método y la ruta: la misma clave con otra negociación responde 422 `IdempotencyKeyReused`. |
+| RN-20 (movimientos de cupo) | No se define dónde queda el registro de un movimiento de cupo. | Tabla `QuotaMovements`, solo inserciones: pagador, negociación, tipo (`RESERVE`, `RELEASE`, `CONSUME`), monto positivo, actor, hora y correlación. Al confirmar se registra un `RESERVE` con la misma correlación que el evento y el mensaje del outbox. |
 | RN-20 (correlación) | No se define de dónde sale el identificador de correlación. | Es el trace id W3C de la solicitud HTTP (respeta la cabecera `traceparent` si el cliente la envía). La creación de la cotización se registra como un cambio de estado sin estado anterior (`FromStatus` nulo) hacia `QUOTED`. |
 | RF-F3 (vigencia restante) | No se define con qué reloj la calcula el frontend; el reloj del negocio puede no coincidir con el del navegador. | El backend devuelve `quotedAt` junto a `expiresAt`. El frontend toma su diferencia como vigencia y le resta el tiempo transcurrido desde que recibió la respuesta. |
 | RF-F3 / RN-18 (clave en el frontend) | No se define cuándo el cliente genera una clave nueva. | El modal de cotización genera una clave al abrirse y otra para cada reintento después de un error con respuesta. Solo reusa la clave si el intento anterior no obtuvo respuesta (error de red), porque no se sabe si el backend lo procesó. |
@@ -395,7 +446,9 @@ Lo que el enunciado no define y yo decidi:
 
 ## Limitaciones
  
-- RN-18: la idempotencia compara método y ruta, no el cuerpo. Repetir una clave en el mismo endpoint con otro cuerpo devuelve la respuesta original en lugar de un error (por ejemplo, `POST /quote_invoices` con otras facturas y la misma clave devuelve la cotización anterior). Cumplirlo por completo requiere guardar un hash del cuerpo en `IdempotencyRecords`.
+- RN-18: en `POST /quote_invoices` la idempotencia compara método y ruta, no el cuerpo. Repetir una clave con otras facturas devuelve la cotización anterior en lugar de un error. `POST /confirm_quote` sí compara su contenido (`negotiationId`).
+- RF-03: el mensaje `DISBURSE_NEGOTIATION` queda en `OutboxMessages`, pero todavía no hay un proceso que lo atienda: la negociación se queda en `CONFIRMED` con el cupo reservado.
+- RN-20: como `NegotiationEvents`, `QuotaMovements` solo recibe inserciones desde el código; la base no impide `UPDATE` ni `DELETE`.
 - RF-F3: si el backend repite una cotización por idempotencia, devuelve el `quotedAt` original y el frontend cuenta la vigencia desde que recibe la repetición; puede mostrar hasta el tiempo transcurrido entre ambas solicitudes de más.
 - RF-F3: el frontend no limita el lote a 50 facturas; si se seleccionan más, el modal muestra el error `InvalidBatchSize` del backend.
 - Un registro de idempotencia vencido solo se borra cuando alguien vuelve a usar su clave; los que nunca se repiten quedan en la tabla, que crece con cada escritura.

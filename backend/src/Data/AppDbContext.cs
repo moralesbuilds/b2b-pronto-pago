@@ -12,6 +12,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<NegotiationInvoice> NegotiationInvoices => Set<NegotiationInvoice>();
     public DbSet<NegotiationEvent> NegotiationEvents => Set<NegotiationEvent>();
     public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
+    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
+    public DbSet<QuotaMovement> QuotaMovements => Set<QuotaMovement>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -167,6 +169,54 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             record.Property(r => r.StatusCode).HasColumnType("integer").IsRequired();
             record.Property(r => r.ResponseBody).HasColumnType("text").IsRequired();
             record.Property(r => r.CreatedAt).HasColumnType("timestamptz").HasDefaultValueSql("now()").IsRequired();
+        });
+
+        modelBuilder.Entity<OutboxMessage>(message =>
+        {
+            message.ToTable("OutboxMessages", t =>
+                t.HasCheckConstraint("CK_OutboxMessages_MessageType", "\"MessageType\" IN ('DISBURSE_NEGOTIATION')"));
+
+            message.HasKey(m => m.Id);
+            message.Property(m => m.Id).HasColumnType("bigint").UseIdentityByDefaultColumn();
+            message.Property(m => m.MessageType).HasConversion<string>().HasColumnType("text").IsRequired();
+            message.Property(m => m.NegotiationId).HasColumnType("bigint").IsRequired();
+            message.Property(m => m.CorrelationId).HasColumnType("text").IsRequired();
+            message.Property(m => m.Attempts).HasColumnType("integer").HasDefaultValue(0).IsRequired();
+            message.Property(m => m.NextAttemptAt).HasColumnType("timestamptz").HasDefaultValueSql("now()").IsRequired();
+            message.Property(m => m.LockedUntil).HasColumnType("text");
+            message.Property(m => m.LastError).HasColumnType("text");
+            message.Property(m => m.CreatedAt).HasColumnType("timestamptz").HasDefaultValueSql("now()").IsRequired();
+            message.Property(m => m.ProcessedAt).HasColumnType("timestamptz");
+
+            message.HasOne<Negotiation>().WithMany()
+                .HasForeignKey(m => m.NegotiationId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<QuotaMovement>(movement =>
+        {
+            movement.ToTable("QuotaMovements", t =>
+            {
+                t.HasCheckConstraint("CK_QuotaMovements_MovementType", "\"MovementType\" IN ('RESERVE', 'RELEASE', 'CONSUME')");
+                t.HasCheckConstraint("CK_QuotaMovements_Amount_Positive", "\"Amount\" > 0");
+            });
+
+            movement.HasKey(m => m.Id);
+            movement.Property(m => m.Id).HasColumnType("bigint").UseIdentityByDefaultColumn();
+            movement.Property(m => m.Payer).HasMaxLength(5).IsRequired();
+            movement.Property(m => m.NegotiationId).HasColumnType("bigint").IsRequired();
+            movement.Property(m => m.MovementType).HasConversion<string>().HasColumnType("text").IsRequired();
+            movement.Property(m => m.Amount).HasColumnType(MoneyType).IsRequired();
+            movement.Property(m => m.Actor).HasColumnType("text").IsRequired();
+            movement.Property(m => m.OccurredAt).HasColumnType("timestamptz").HasDefaultValueSql("now()").IsRequired();
+            movement.Property(m => m.CorrelationId).HasColumnType("text").IsRequired();
+
+            movement.HasOne<Payer>().WithMany()
+                .HasForeignKey(m => m.Payer).HasPrincipalKey(p => p.Code)
+                .OnDelete(DeleteBehavior.Restrict);
+            movement.HasOne<Negotiation>().WithMany()
+                .HasForeignKey(m => m.NegotiationId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
     }
 
