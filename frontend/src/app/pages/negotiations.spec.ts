@@ -151,4 +151,66 @@ describe('Negotiations: lista (RF-F5)', () => {
       'El usuario no esta asociado a un proveedor',
     );
   });
+
+  describe('confirmar (RF-F4)', () => {
+    afterEach(() => sessionStorage.clear());
+
+    it('solo un proveedor ve el boton, y solo en QUOTED', () => {
+      setup('OPERATOR');
+      expectList(1, 20).flush(page([item(7, 'QUOTED')]));
+      render();
+      expect(button('Confirmar')).toBeUndefined();
+    });
+
+    it('muestra el boton solo en las cotizaciones', () => {
+      setup('SUPPLIER');
+      expectList(1, 20).flush(page([item(7, 'QUOTED'), item(8, 'CONFIRMED')]));
+      render();
+      const rows = el.querySelectorAll('tbody tr');
+      expect(rows[0].querySelector('button')?.textContent).toContain('Confirmar');
+      expect(rows[1].querySelector('button')).toBeNull();
+    });
+
+    it('deshabilita el boton mientras confirma y refresca la lista al terminar', () => {
+      setup('SUPPLIER');
+      expectList(1, 20).flush(page([item(7, 'QUOTED')]));
+      render();
+
+      button('Confirmar').click();
+      render();
+      const confirming = button('Confirmando…');
+      expect(confirming.disabled).toBe(true);
+      confirming.click();
+
+      const req = http.expectOne('/confirm_quote');
+      expect(req.request.body).toEqual({ negotiationId: 7 });
+      req.flush(
+        { result: 'ok', negotiationId: 7, invoices: [] },
+        { status: 202, statusText: 'Accepted' },
+      );
+      expectList(1, 20).flush(page([item(7, 'CONFIRMED')]));
+      render();
+
+      expect(el.querySelector('.banner--success')!.textContent).toContain('Cotización confirmada');
+      expect(el.querySelector('tbody')!.textContent).toContain('Confirmado');
+    });
+
+    it('muestra el rechazo del backend', () => {
+      setup('SUPPLIER');
+      expectList(1, 20).flush(page([item(7, 'QUOTED')]));
+      render();
+
+      button('Confirmar').click();
+      http
+        .expectOne('/confirm_quote')
+        .flush(
+          { code: 'InsufficientQuota', message: 'Cupo insuficiente' },
+          { status: 422, statusText: 'Unprocessable Entity' },
+        );
+      expectList(1, 20).flush(page([item(7, 'QUOTED')]));
+      render();
+
+      expect(el.querySelector('[role="alert"]')!.textContent).toContain('Cupo insuficiente');
+    });
+  });
 });

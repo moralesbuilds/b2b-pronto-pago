@@ -3,6 +3,7 @@ import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } fro
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { filter } from 'rxjs';
 import { AuthService } from '../core/auth.service';
+import { ConfirmService } from '../core/confirm.service';
 import { MENU } from '../core/menu';
 
 /** Layout de las paginas privadas: barra de titulo, menu lateral por rol y contenido. */
@@ -80,6 +81,9 @@ export class Layout {
   });
 
   constructor() {
+    // RF-F4: al recargar se retoman las confirmaciones que quedaron sin respuesta.
+    if (this.user()?.role === 'SUPPLIER') inject(ConfirmService).resumePending();
+
     // En mobile el menu se cierra al navegar.
     inject(Router)
       .events.pipe(

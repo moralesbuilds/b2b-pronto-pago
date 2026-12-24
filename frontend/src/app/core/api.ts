@@ -159,3 +159,20 @@ export interface NegotiationDetail {
   invoices: NegotiationInvoiceDetail[];
   events: NegotiationEventDetail[];
 }
+
+/**
+ * POST /confirm_quote. 202 con result "ok": la negociacion quedo CONFIRMED con el cupo y las facturas reservados.
+ * 422 con result "failed": alguna factura ya no es valida (motivos en `errors`) y no se reservo nada.
+ */
+export interface ConfirmQuoteResponse {
+  result: 'ok' | 'failed';
+  negotiationId: number;
+  invoices: QuotedInvoice[];
+  status?: NegotiationStatus;
+  payer?: string;
+  valueDate?: string;
+  totals?: QuoteTotals;
+  /** RN-12: cupo reservado (suma del valor de las facturas, no del neto). */
+  reservedAmount?: number;
+  confirmedAt?: string;
+}

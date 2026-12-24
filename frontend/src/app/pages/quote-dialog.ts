@@ -12,8 +12,11 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { Router } from '@angular/router';
 import { Subscription } from 'rxjs';
 import { InvoiceItem, QuoteInvoicesResponse, QuotedInvoice, backendMessage } from '../core/api';
+import { AuthService } from '../core/auth.service';
+import { ConfirmService } from '../core/confirm.service';
 import { QuoteService } from '../core/quote.service';
 
 type View =
@@ -26,6 +29,7 @@ type View =
 /**
  * RF-F3: confirma las facturas seleccionadas, las cotiza y muestra el desglose y la vigencia que entrega
  * el backend. No calcula dinero: solo da formato a lo que responde POST /quote_invoices.
+ * RF-F4: con la cotizacion vigente, el proveedor la confirma desde aqui y pasa al detalle de la negociacion.
  */
 @Component({
   selector: 'app-quote-dialog',
@@ -35,7 +39,7 @@ type View =
       #dialog
       class="dialog"
       aria-labelledby="quote-title"
-      [attr.aria-busy]="view().kind === 'loading'"
+      [attr.aria-busy]="view().kind === 'loading' || confirming()"
       (cancel)="onCancel($event)"
       (close)="closed.emit()"
     >
@@ -53,6 +57,9 @@ type View =
                 <div class="banner banner--error" role="alert">
                   La cotización venció. Cierre esta ventana y vuelva a cotizar.
                 </div>
+              }
+              @if (confirmError(); as message) {
+                <div class="banner banner--error" role="alert">{{ message }}</div>
               }
 
               <dl class="quote-summary">
@@ -230,7 +237,26 @@ type View =
       <footer class="dialog__footer">
         @switch (view().kind) {
           @case ('ok') {
-            <button type="button" class="btn btn--primary" (click)="close()">Cerrar</button>
+            @if (isSupplier()) {
+              <button
+                type="button"
+                class="btn btn--secondary"
+                [disabled]="confirming()"
+                (click)="close()"
+              >
+                Cerrar
+              </button>
+              <button
+                type="button"
+                class="btn btn--primary"
+                [disabled]="confirming() || expired()"
+                (click)="confirm()"
+              >
+                {{ confirming() ? 'Confirmando…' : 'Confirmar' }}
+              </button>
+            } @else {
+              <button type="button" class="btn btn--primary" (click)="close()">Cerrar</button>
+            }
           }
           @case ('failed') {
             <button type="button" class="btn btn--primary" (click)="close()">Cerrar</button>
@@ -266,11 +292,16 @@ type View =
 })
 export class QuoteDialog {
   private readonly quotes = inject(QuoteService);
+  private readonly confirmations = inject(ConfirmService);
+  private readonly router = inject(Router);
+  private readonly auth = inject(AuthService);
 
   /** Facturas seleccionadas (todas elegibles segun GET /invoices). */
   readonly invoices = input.required<InvoiceItem[]>();
   /** Se emite cuando el backend guarda la cotizacion (201). */
   readonly quoted = output<QuoteInvoicesResponse>();
+  /** Se emite cuando la cotizacion queda confirmada (202), justo antes de ir al detalle. */
+  readonly confirmed = output<number>();
   readonly closed = output<void>();
 
   private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
@@ -278,6 +309,9 @@ export class QuoteDialog {
 
   protected readonly view = signal<View>({ kind: 'confirm' });
   private readonly now = signal(performance.now());
+  /** Motivo por el que no se confirmo (rechazo de negocio o falla para reintentar). */
+  protected readonly confirmError = signal<string | null>(null);
+  private confirmRequest?: Subscription;
 
   /**
    * RN-18: una clave por intento. Solo se reusa si el intento anterior no obtuvo respuesta (error de red),
@@ -311,6 +345,15 @@ export class QuoteDialog {
   protected readonly rejectedCount = computed(
     () => this.failedInvoices().filter((line) => this.hasErrors(line)).length,
   );
+
+  /** RF-F4: solo un proveedor confirma (RN-13). */
+  protected readonly isSupplier = computed(() => this.auth.user()?.role === 'SUPPLIER');
+
+  /** true mientras hay una confirmacion en curso para esta cotizacion. */
+  protected readonly confirming = computed(() => {
+    const id = this.okResponse()?.negotiationId;
+    return id !== undefined && this.confirmations.pending().has(id);
+  });
 
   protected readonly errorMessage = computed(() => {
     const view = this.view();
@@ -347,6 +390,9 @@ export class QuoteDialog {
       case 'loading':
         return 'Cotizando facturas';
       case 'ok': {
+        if (this.confirming()) return 'Confirmando la cotización';
+        const confirmError = this.confirmError();
+        if (confirmError) return confirmError;
         if (this.expired()) return 'La cotización venció.';
         const minutes = Math.round(view.validityMs / 60000);
         return `Cotización lista. Vigente por ${minutes} ${minutes === 1 ? 'minuto' : 'minutos'}.`;
@@ -367,6 +413,7 @@ export class QuoteDialog {
     });
     inject(DestroyRef).onDestroy(() => {
       this.request?.unsubscribe();
+      this.confirmRequest?.unsubscribe();
       this.stopTimer();
     });
   }
@@ -402,6 +449,24 @@ export class QuoteDialog {
     });
   }
 
+  /** RF-F4: confirma la cotizacion mostrada. Mientras hay una solicitud en curso el boton esta deshabilitado. */
+  protected confirm(): void {
+    const negotiationId = this.okResponse()?.negotiationId;
+    if (negotiationId === undefined || this.confirming() || this.expired()) return;
+
+    this.confirmError.set(null);
+    this.confirmRequest = this.confirmations.confirm(negotiationId).subscribe((outcome) => {
+      if (outcome.kind === 'ok') {
+        this.stopTimer();
+        this.confirmed.emit(negotiationId);
+        void this.router.navigate(['/negociaciones', negotiationId]);
+        return;
+      }
+      this.confirmError.set(this.confirmations.message(outcome));
+      this.focusTitle();
+    });
+  }
+
   protected close(): void {
     const dialog = this.dialog().nativeElement;
     if (dialog.open) dialog.close();
@@ -410,7 +475,7 @@ export class QuoteDialog {
 
   /** Esc no cierra mientras se espera la respuesta, para no perder el resultado. */
   protected onCancel(event: Event): void {
-    if (this.view().kind === 'loading') event.preventDefault();
+    if (this.view().kind === 'loading' || this.confirming()) event.preventDefault();
   }
 
   protected hasErrors(line: QuotedInvoice): boolean {

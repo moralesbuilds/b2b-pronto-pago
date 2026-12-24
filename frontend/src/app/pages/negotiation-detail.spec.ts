@@ -2,7 +2,9 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import { signal } from '@angular/core';
 import { of } from 'rxjs';
+import { AuthService, UserRole } from '../core/auth.service';
 import { NegotiationDetail as Detail } from '../core/api';
 import { POLL_INTERVAL_MS } from '../core/negotiations';
 import { NegotiationDetail } from './negotiation-detail';
@@ -156,5 +158,101 @@ describe('NegotiationDetail: detalle (RF-F5)', () => {
     render();
     expect(el.querySelector('[role="alert"]')).toBeNull();
     expect(el.textContent).toContain('vence a los 15 minutos');
+  });
+});
+
+describe('NegotiationDetail: confirmar (RF-F4)', () => {
+  let fixture: ComponentFixture<NegotiationDetail>;
+  let http: HttpTestingController;
+  let el: HTMLElement;
+
+  const confirmButton = () =>
+    el.querySelector<HTMLButtonElement>('.detail-summary__actions button');
+
+  function render(): void {
+    TestBed.tick();
+    fixture.detectChanges();
+  }
+
+  function setup(role: UserRole): void {
+    vi.useFakeTimers();
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+        { provide: AuthService, useValue: { user: signal({ username: 'u', name: 'U', role }) } },
+        {
+          provide: ActivatedRoute,
+          useValue: { paramMap: of(convertToParamMap({ negotiationId: '7' })) },
+        },
+      ],
+    });
+    http = TestBed.inject(HttpTestingController);
+    fixture = TestBed.createComponent(NegotiationDetail);
+    el = fixture.nativeElement;
+    render();
+    vi.advanceTimersByTime(0);
+  }
+
+  afterEach(() => {
+    http.verify();
+    vi.useRealTimers();
+    sessionStorage.clear();
+  });
+
+  it('un operador no ve el boton', () => {
+    setup('OPERATOR');
+    http.expectOne('/negotiations/7').flush(detail('QUOTED'));
+    render();
+    expect(confirmButton()).toBeNull();
+  });
+
+  it('no se muestra si la negociacion no esta en QUOTED', () => {
+    setup('SUPPLIER');
+    http.expectOne('/negotiations/7').flush(detail('CONFIRMED'));
+    render();
+    expect(confirmButton()).toBeNull();
+  });
+
+  it('confirma, deshabilita el boton mientras espera y consulta de nuevo', () => {
+    setup('SUPPLIER');
+    http.expectOne('/negotiations/7').flush(detail('QUOTED'));
+    render();
+
+    confirmButton()!.click();
+    render();
+    expect(confirmButton()!.disabled).toBe(true);
+    expect(confirmButton()!.textContent).toContain('Confirmando');
+
+    http
+      .expectOne('/confirm_quote')
+      .flush(
+        { result: 'ok', negotiationId: 7, invoices: [] },
+        { status: 202, statusText: 'Accepted' },
+      );
+    http.expectOne('/negotiations/7').flush(detail('CONFIRMED'));
+    render();
+
+    expect(confirmButton()).toBeNull();
+    expect(el.querySelector('.banner--success')!.textContent).toContain('Cotización confirmada');
+    expect(el.querySelector('[aria-live]')!.textContent).toContain('Confirmado');
+  });
+
+  it('tras una falla de red conserva la clave y el reintento la reusa', () => {
+    setup('SUPPLIER');
+    http.expectOne('/negotiations/7').flush(detail('QUOTED'));
+    render();
+
+    confirmButton()!.click();
+    const first = http.expectOne('/confirm_quote');
+    const key = first.request.headers.get('Idempotency-Key');
+    first.error(new ProgressEvent('error'), { status: 0 });
+    http.expectOne('/negotiations/7').flush(detail('QUOTED'));
+    render();
+    expect(el.querySelector('[role="alert"]')!.textContent).toContain('Puede reintentar');
+
+    confirmButton()!.click();
+    expect(http.expectOne('/confirm_quote').request.headers.get('Idempotency-Key')).toBe(key);
   });
 });

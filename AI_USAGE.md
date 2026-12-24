@@ -611,7 +611,47 @@ Esqueleto: @backend/treasurer
 **Decisión:** Se acepto el codigo luego de ajustar problemas con la inicializacion del contenedor de la tesoreria porque el contenedor no podia escribir el archivo .db, no es lo mas seguro en un ambiente de produccion pero para mantener las cosas simples funciona, la otra opcion es usar un contenedor sidecar que inicie la base de datos sqlite. \
 **Verificación:** Ejecucion manual del proceso, lectura del codigo.
 
-### 16. [Titulo corto] · [Fecha y hora en orden cronologico]
+### 16. Enviar confirmacion · 2026-12-24 04:10 AM
+**Herramienta:** Claude Code Opus 5.6 \
+**Prompt:**
+```text
+Agregar la capacidad de enviar confirmacion de cotizaciones a los proveedores
+
+Requerimiento:
+- RF-F4: Confirmación que evita el doble envío (doble clic, recarga, reintento tras falla
+  de red).
+
+Reglas de negocio:
+- RN-10 (parte): La cotización vence a los 15 minutos o al cambiar el día hábil.
+- RN-11: Confirmar revalida todo y, en una sola operación atómica, reserva el cupo y las
+  facturas. Usa los valores de la cotización.
+- RN-13 (parte): Solo una negociación en QUOTED puede confirmarse.
+- RN-18: Toda escritura exige Idempotency-Key. Misma clave y mismo contenido: misma
+  respuesta, sin efectos nuevos, también en paralelo. Misma clave y otro contenido: error.
+  Sin clave: error. Vigencia mínima: 24 horas.
+- RN-19 (parte): El cliente nunca envía montos, tasas ni estados.
+
+Requisitos de la interfaz:
+- Estados de carga y de error claros, foco visible y aria-live.
+
+Decisiones mias:
+- Una clave de idempotencia por confirmacion, creada usando crypto.randomUUID(), antes del primer envio y guardada en sessionStorage asociada a la llave confirm:{negotiationId}
+- Ante falla de red, 5xx o REQUEST_IN_PROGRESS se conserva la clave y se reintenta con la misma.
+- Ante el exito o rechazo de negocio se borra la clave
+- En el componente @frontend/src/app/pages/quote-dialog.ts agregar un boton para mandar la order confirmacion despues de que la cotizacion fue exitosa.
+- En el componente @frontend/src/app/pages/negotiations.ts agregar un boton en la columna de acciones para mandar la orden de confirmacion si la negociacion es una cotizacion.
+- En el componente @frontend/src/app/pages/negotiation-detail.ts agregar un boton en la parte del resumen al lado derecho para mandar la orden de confirmacion si la negociacion es una cotizacion.
+- Cualquiera de estos botones solo esta disponible para proveedores.
+- Cualquiera de estos botones esta desabilitado mientras una solicitud esta en curso.
+- Al recargar, primero se consulta la negociación. Si ya no está en QUOTED, se va al detalle.
+- Usar el endpoint POST /confirm_quote y configurarlo en @frontend/proxy.conf.json
+```
+**Objetivo y contexto:** Se quiere que los proveedores puedan acceder a la accion de confirmar una cotizacion. Se proporciono los requerimientos, las reglas de negocio asociadas y las decisiones tomadas incluyendo los las partes importantes de la UI que hay que cambiar. \
+**Resultado:** El agente devolvio los cambios creando los botones en los lugares especificados y realiza el flujo especificado. Ademas el agente realizo varias decisiones por su cuenta tales como mantener la llave en un error 401, el de no reenviar despues de recargar la pagina, asi que si la cotizacion aun esta vigente el usuario tiene que reenviar la orden manualmente y dado que el backend aun no manda REQUEST_IN_PROGRESS el frontent aun maneja ese caso para cuando ya venga el mensaje en el futuro. \
+**Decisión:** Se acepto los cambios despues de probarlos \
+**Verificación:** Prueba manual con diferentes usuarios y diferentes roles, lectura de codigo y ejecucion de pruebas automaticas.
+
+### 17. [Titulo corto] · [Fecha y hora en orden cronologico]
 **Herramienta:** Claude Code Opus 5.6 \
 **Prompt:**
 ```text
@@ -627,7 +667,7 @@ El texto
 no encontró ninguna, explique cómo comprobó que no las había.]
 
 ## Protección de la información
-- **Que no pegue en la herramienta**:
+- **Que no pegue en la herramienta**: Se evito el uso de datos reales dentro de los prompts, claves, contraseñas o secretos y evitar referenciar archivos con informacion sensible como los archivos .end, somo me base estrictamente en descripciones detalladas de los requerimientos.
 - **Controles:**
     - Definir reglas para bloquear la lectura de parte de los agentes de los siguientes archivos: **.env**
     - Definir reglas para bloquear comandos para instalar dependencias: **dotnet add package**

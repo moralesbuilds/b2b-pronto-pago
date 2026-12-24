@@ -1,10 +1,12 @@
 import { CurrencyPipe, PercentPipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { catchError, exhaustMap, map, of, switchMap, takeWhile, timer } from 'rxjs';
+import { Subject, catchError, exhaustMap, map, merge, of, switchMap, takeWhile, timer } from 'rxjs';
 import { NegotiationDetail as Detail, NegotiationEventDetail, backendMessage } from '../core/api';
+import { AuthService } from '../core/auth.service';
+import { ConfirmService } from '../core/confirm.service';
 import {
   POLL_INTERVAL_MS,
   actorLabel,
@@ -24,7 +26,7 @@ type Result =
 /**
  * RF-F5: detalle de una negociacion con sus facturas y su linea de tiempo (RN-20). Se consulta cada
  * {@link POLL_INTERVAL_MS} ms hasta que llega a un estado final; un 404 (no existe o es ajena, RN-19) detiene
- * la consulta.
+ * la consulta. RF-F4: un proveedor confirma desde el resumen una negociacion en QUOTED.
  */
 @Component({
   selector: 'app-negotiation-detail',
@@ -52,6 +54,14 @@ type Result =
         </div>
       }
 
+      @if (notice(); as n) {
+        @if (n.ok) {
+          <div class="banner banner--success">{{ n.message }}</div>
+        } @else {
+          <div class="banner banner--error" role="alert">{{ n.message }}</div>
+        }
+      }
+
       <p class="muted refresh-hint">
         @if (polling()) {
           El estado se actualiza automáticamente.
@@ -60,42 +70,57 @@ type Result =
         }
       </p>
 
-      <dl class="quote-summary detail-summary card">
-        <div>
-          <dt>Neto a recibir</dt>
-          <dd class="quote-summary__net">
-            {{ d.totalNet | currency: 'USD' : 'symbol' : '1.2-2' }}
-          </dd>
-        </div>
-        <div>
-          <dt>Valor total</dt>
-          <dd>{{ d.totalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
-        </div>
-        <div>
-          <dt>Descuento total</dt>
-          <dd>{{ d.totalDiscount | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
-        </div>
-        <div>
-          <dt>Comisión total</dt>
-          <dd>{{ d.totalCommission | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
-        </div>
-        <div>
-          <dt>Fecha valor</dt>
-          <dd>{{ d.valueDate }}</dd>
-        </div>
-        <div>
-          <dt>Fecha cotización</dt>
-          <dd>{{ dateTime(d.quotedAt) }}</dd>
-        </div>
-        <div>
-          <dt>Fecha expiración</dt>
-          <dd>{{ dateTime(d.expiresAt) }}</dd>
-        </div>
-        <div>
-          <dt>Pagador</dt>
-          <dd>{{ d.payer }}</dd>
-        </div>
-      </dl>
+      <div class="detail-summary card">
+        <dl class="quote-summary">
+          <div>
+            <dt>Neto a recibir</dt>
+            <dd class="quote-summary__net">
+              {{ d.totalNet | currency: 'USD' : 'symbol' : '1.2-2' }}
+            </dd>
+          </div>
+          <div>
+            <dt>Valor total</dt>
+            <dd>{{ d.totalAmount | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+          </div>
+          <div>
+            <dt>Descuento total</dt>
+            <dd>{{ d.totalDiscount | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+          </div>
+          <div>
+            <dt>Comisión total</dt>
+            <dd>{{ d.totalCommission | currency: 'USD' : 'symbol' : '1.2-2' }}</dd>
+          </div>
+          <div>
+            <dt>Fecha valor</dt>
+            <dd>{{ d.valueDate }}</dd>
+          </div>
+          <div>
+            <dt>Fecha cotización</dt>
+            <dd>{{ dateTime(d.quotedAt) }}</dd>
+          </div>
+          <div>
+            <dt>Fecha expiración</dt>
+            <dd>{{ dateTime(d.expiresAt) }}</dd>
+          </div>
+          <div>
+            <dt>Pagador</dt>
+            <dd>{{ d.payer }}</dd>
+          </div>
+        </dl>
+        @if (canConfirm()) {
+          <div class="detail-summary__actions">
+            <button
+              type="button"
+              class="btn btn--primary"
+              [disabled]="confirming()"
+              (click)="confirm()"
+            >
+              {{ confirming() ? 'Confirmando…' : 'Confirmar cotización' }}
+            </button>
+            <p class="muted detail-summary__hint">Reserva el cupo y las facturas.</p>
+          </div>
+        }
+      </div>
 
       @if (d.status === 'QUOTED') {
         <p class="muted quote-note">
@@ -186,11 +211,27 @@ type Result =
 })
 export class NegotiationDetail {
   private readonly http = inject(HttpClient);
+  private readonly auth = inject(AuthService);
+  private readonly confirmations = inject(ConfirmService);
+  private readonly destroyRef = inject(DestroyRef);
+  /** Pide una consulta inmediata (tras confirmar) sin esperar el siguiente intervalo. */
+  private readonly refresh$ = new Subject<void>();
 
   protected readonly detail = signal<Detail | null>(null);
   protected readonly error = signal<string | null>(null);
   protected readonly notFound = signal<string | null>(null);
   protected readonly polling = signal(true);
+  /** Resultado de la ultima confirmacion hecha desde esta pagina. */
+  protected readonly notice = signal<{ ok: boolean; message: string } | null>(null);
+
+  /** RF-F4: solo un proveedor confirma (RN-13), y solo una negociacion en QUOTED. */
+  protected readonly canConfirm = computed(
+    () => this.auth.user()?.role === 'SUPPLIER' && this.detail()?.status === 'QUOTED',
+  );
+  protected readonly confirming = computed(() => {
+    const id = this.detail()?.id;
+    return id !== undefined && this.confirmations.pending().has(id);
+  });
 
   protected readonly label = computed(() => {
     const d = this.detail();
@@ -204,8 +245,12 @@ export class NegotiationDetail {
   /** Solo se anuncia el estado cuando cambia, no en cada consulta. */
   protected readonly announcement = computed(() => {
     if (this.notFound()) return '';
+    if (this.confirming()) return 'Confirmando la cotización';
     const label = this.label();
-    return label ? `Estado de la negociación: ${label}` : 'Cargando negociación';
+    const state = label ? `Estado de la negociación: ${label}` : 'Cargando negociación';
+    const notice = this.notice();
+    // Un error ya lo anuncia su banner (role="alert").
+    return notice?.ok ? `${notice.message} ${state}` : state;
   });
 
   constructor() {
@@ -217,10 +262,11 @@ export class NegotiationDetail {
           this.error.set(null);
           this.notFound.set(null);
           this.polling.set(true);
+          this.notice.set(null);
           if (!Number.isSafeInteger(id) || id <= 0) {
             return of<Result>({ kind: 'notFound', message: 'La negociación no existe.' });
           }
-          return timer(0, POLL_INTERVAL_MS).pipe(
+          return merge(timer(0, POLL_INTERVAL_MS), this.refresh$).pipe(
             exhaustMap(() => this.fetch(id)),
             // Se deja de consultar en un estado final o si la negociacion no existe (se entrega ese ultimo resultado).
             takeWhile(
@@ -246,6 +292,23 @@ export class NegotiationDetail {
             this.error.set(result.message);
             break;
         }
+      });
+  }
+
+  /** RF-F4: el boton queda deshabilitado mientras la solicitud esta en curso; al terminar se consulta de nuevo. */
+  protected confirm(): void {
+    const id = this.detail()?.id;
+    if (id === undefined || !this.canConfirm() || this.confirming()) return;
+    this.notice.set(null);
+    this.confirmations
+      .confirm(id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((outcome) => {
+        this.notice.set({
+          ok: outcome.kind === 'ok',
+          message: this.confirmations.message(outcome),
+        });
+        this.refresh$.next();
       });
   }
 
